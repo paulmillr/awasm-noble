@@ -158,10 +158,12 @@ const webHashNamesByDef = new Map<object, string>([
 ]);
 const getWebHashName = (hash: TArg<HashInstance<any>>) => {
   ahash(hash);
-  if (typeof (hash as any).webCryptoName === 'string') return (hash as any).webCryptoName;
+  if (Object.hasOwn(hash, 'webCryptoName') && typeof (hash as any).webCryptoName === 'string')
+    return (hash as any).webCryptoName;
   const name = webHashNames.get(hash as object);
   if (name) return name;
-  if (hash.getPlatform() !== 'webcrypto') throw new Error('non-web hash');
+  if (!Object.hasOwn(hash, 'getPlatform') || hash.getPlatform() !== 'webcrypto')
+    throw new Error('non-web hash');
   const byDef = webHashNamesByDef.get(hash.getDefinition() as object);
   if (byDef) return byDef;
   throw new Error('non-web hash');
@@ -319,7 +321,7 @@ export const hmac: TRet<{
       const wkey = await backend.importKey(
         'raw',
         key as BufferSource,
-        { name: 'HMAC', hash: webHash },
+        { __proto__: null, name: 'HMAC', hash: webHash } as HmacImportParams,
         false,
         ['sign']
       );
@@ -455,7 +457,8 @@ const crypt = async (
   data: TArg<Uint8Array>
 ): Promise<TRet<Uint8Array>> => {
   const backend = subtle();
-  const params = { ...cryptParams };
+  // WebCrypto reads optional dictionary fields through the prototype chain.
+  const params = { __proto__: null, ...cryptParams };
   const copies = [copyBytes(key)];
   try {
     // Key import yields; snapshot operation parameters before callers can mutate them.

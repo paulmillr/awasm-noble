@@ -1051,7 +1051,13 @@ export function mkAsync<T extends any[], R>(
     let r = g.next();
     while (!r.done) {
       save();
-      await nextTick();
+      try {
+        await nextTick();
+      } catch (error) {
+        // Give the suspended generator a chance to release its private buffers.
+        g.return(undefined as R);
+        throw error;
+      }
       restore();
       r = g.next();
     }

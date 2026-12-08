@@ -81,7 +81,7 @@ const wrapHash = (platform: Record<string, any>) => {
     // `webCryptoName` after construction; the shared tests only verify that contract.
     return Object.freeze(hash);
   };
-  const rawHash = (fn: any) => fn?.raw || fn;
+  const rawHash = (fn: any) => (fn && Object.hasOwn(fn, 'raw') ? fn.raw : fn);
   const shared = {
     ...platform,
     hmac,

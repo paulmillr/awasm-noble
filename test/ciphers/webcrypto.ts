@@ -36,6 +36,22 @@ describe('webcrypto ciphers', () => {
     });
   }
 
+  should('rejects invalid async input and accepts caller-owned output', async () => {
+    const key = new Uint8Array(32);
+    const msg = Uint8Array.of(1, 2, 3);
+    for (const { web: create, nonce } of Object.values(ciphers)) {
+      const cipher = create(key, new Uint8Array(nonce));
+      await rejects(() => cipher.encrypt.async(null as any), TypeError);
+      const expected = await create(key, new Uint8Array(nonce)).encrypt.async(msg);
+      const sealed = new Uint8Array(expected.length);
+      eql(await cipher.encrypt.async(msg, sealed), expected);
+      eql(sealed, expected);
+      const plain = new Uint8Array(msg.length);
+      eql(await cipher.decrypt.async(sealed, plain), msg);
+      eql(plain, msg);
+    }
+  });
+
   should('nonce reuse rejects on async path', async () => {
     const key = new Uint8Array(32).fill(5);
     const nonce = new Uint8Array(16).fill(9);

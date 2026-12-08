@@ -100,8 +100,8 @@ class HMAC<T extends HashStream<any>> {
     to.destroyed = destroyed;
     to.blockLen = blockLen;
     to.outputLen = outputLen;
-    to.oHash = oHash._cloneInto(to.oHash);
-    to.iHash = iHash._cloneInto(to.iHash);
+    to.oHash = oHash._cloneInto(Object.hasOwn(to, 'oHash') ? to.oHash : undefined);
+    to.iHash = iHash._cloneInto(Object.hasOwn(to, 'iHash') ? to.iHash : undefined);
     return to;
   }
   clone(): HMAC<T> {
