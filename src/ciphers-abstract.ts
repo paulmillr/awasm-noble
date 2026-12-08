@@ -480,7 +480,10 @@ export const mkCipher = <Mod extends CipherMod>(
           if (applyVerify) {
             if (!m.verifyPadding) throw new Error('missing padding');
             const pad = m.verifyPadding(lastBytes, blockLen);
-            if (pad > blockLen || (!padZeroOk && pad === 0)) throw new Error(padError());
+            if (pad > blockLen || (!padZeroOk && pad === 0)) {
+              if (outPos) cleanFast(output, outPos);
+              throw new Error(padError());
+            }
             return [outPos - pad, maxWritten] as const;
           }
           return [outPos, maxWritten] as const;
@@ -766,7 +769,10 @@ export const mkCipher = <Mod extends CipherMod>(
         if (padding && dir === 'decrypt' && !disablePadding) {
           if (!m.verifyPadding) throw new Error('missing padding');
           const pad = m.verifyPadding(lastBytes, blockLen);
-          if (pad > blockLen || (!padZeroOk && pad === 0)) throw new Error(padError());
+          if (pad > blockLen || (!padZeroOk && pad === 0)) {
+            if (outTouched) cleanFast(out, outTouched);
+            throw new Error(padError());
+          }
           outPos -= pad;
         }
         if (hasTag) {

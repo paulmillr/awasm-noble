@@ -12,6 +12,7 @@ import {
   anumber,
   checkOpts,
   clean,
+  copyBytes,
   copyFast32,
   createView,
   mkAsync,
@@ -102,7 +103,7 @@ function mkKDF<O extends KDFOpts>(
       salt = kdfInputToBytes(salt, 'salt');
       abytes(password);
       abytes(salt);
-      const _opts = checkOpts({ ...defOpts }, opts);
+      const _opts = checkOpts({ __proto__: null, ...defOpts }, opts);
       const { dkLen, asyncTick, maxmem, onProgress, nextTick } = _opts;
       anumber(dkLen, 'dkLen');
       anumber(maxmem, 'maxmem');
@@ -246,6 +247,7 @@ function isU32(num: number) {
 
 function argon2Opts(opts: TArg<ArgonOpts>) {
   const merged: any = {
+    __proto__: null,
     version: 0x13,
     dkLen: 32,
     maxmem: maxUint32 - 1,
@@ -339,7 +341,7 @@ function mkArgon2(
       const INPUT_BLOCKS = u32(mod.segments.inputBlocks);
 
       // ... (Opts, H0, B allocation - Same as previous stable version) ...
-      if (!isU32(password.length)) throw new Error('password should be less than 4 GB');
+      if (!isU32(password.length)) throw new Error('"password" must be less than 4 GB');
       if (!isU32(salt.length) || salt.length < 8)
         throw new Error('"salt" must be of length 8..4Gb');
       if (!Object.values(AT).includes(type)) throw new Error('invalid type');
@@ -347,6 +349,9 @@ function mkArgon2(
 
       key = abytesOrZero(key);
       personalization = abytesOrZero(personalization);
+      if (!isU32(key.length)) throw new Error('"key" must be less than 4 GB');
+      if (!isU32(personalization.length))
+        throw new Error('"personalization" must be less than 4 GB');
 
       const h = blake2b.create({});
       const BUF = new Uint32Array(1);
@@ -815,68 +820,74 @@ export function mkScrypt(
       }
       // [B0...Bp−1] ← PBKDF2HMAC-SHA256(Passphrase, Salt, 1, blockSize*ParallelizationFactor)
       // Since it has only one iteration there is no reason to use async variant
-      const B = _pbkdf2(password, salt, { c: 1, dkLen: blockSize * p });
-      const B32 = u32(B);
+      // The final PBKDF2 must use the same password even if a callback or yield mutates it.
+      const pass = copyBytes(password);
+      try {
+        const B = _pbkdf2(pass, salt, { c: 1, dkLen: blockSize * p });
+        const B32 = u32(B);
 
-      // Dimensions: P, r, 2*64
-      const V = u32(new Uint8Array(blockSize * N * maxP));
-      const output = u32(mod.segments.output);
-      const x32 = u32(mod.segments.xorInput);
-      const curState = output.subarray(0, maxP * blockSize32);
-      let savedState32: Uint32Array | undefined;
-      const progress = setup({
-        total: 2 * N * p,
-        stateBytes: curState.byteLength,
-        save: (state: TArg<Uint8Array>) => {
-          if (!savedState32) savedState32 = u32(state);
-          savedState32.set(curState);
-          mod.segments.output.fill(0);
-          mod.segments.xorInput.fill(0);
-        },
-        restore: (state: TArg<Uint8Array>) => {
-          if (!savedState32) savedState32 = u32(state);
-          curState.set(savedState32);
-        },
-      });
-      for (let pIdx = 0; pIdx < p; pIdx += maxP) {
-        const takeP = Math.min(maxP, p - pIdx);
-        const parBlockSize = blockSize32 * takeP;
-        const MAX_BATCH = Math.floor((2 * SCRYPT_BATCH) / (2 * r * takeP)) - 1;
-        if (!MAX_BATCH) throw new Error('scrypt empty batch');
-        const i32 = output.subarray(0, parBlockSize);
-        const o32 = output.subarray(parBlockSize);
-        // Fill starting block
-        const curB = B32.subarray(pIdx * blockSize32, pIdx * blockSize32 + parBlockSize);
-        V.set(curB);
-        i32.set(curB);
-        // Phase 1: SMix Fill
-        for (let i = 0; i < N - 1; ) {
-          const count = Math.min(MAX_BATCH, N - 1 - i);
-          mod.blockMix(0, takeP, r * count, count, r, takeP, 0);
-          copyFast32(V, (i + 1) * parBlockSize, o32, 0, count * parBlockSize);
-          i += count;
-          if (progress(takeP * count)) yield;
-        }
-        // Phase 2: SMix Mix
-        mod.blockMix(0, takeP, r, 1, r, takeP, 0);
-        copyFast32(i32, 0, o32, 0, parBlockSize);
-        if (progress(takeP)) yield;
-        for (let i = 0; i < N; i++) {
-          for (let k = 0; k < takeP; k++) {
-            const laneOffset = k * blockSize32;
-            const j = i32[laneOffset + blockSize32 - 16] & (N - 1);
-            const vIdx = (j * takeP + k) * blockSize32;
-            copyFast32(x32, laneOffset, V, vIdx, blockSize32);
+        // Dimensions: P, r, 2*64
+        const V = u32(new Uint8Array(blockSize * N * maxP));
+        const output = u32(mod.segments.output);
+        const x32 = u32(mod.segments.xorInput);
+        const curState = output.subarray(0, maxP * blockSize32);
+        let savedState32: Uint32Array | undefined;
+        const progress = setup({
+          total: 2 * N * p,
+          stateBytes: curState.byteLength,
+          save: (state: TArg<Uint8Array>) => {
+            if (!savedState32) savedState32 = u32(state);
+            savedState32.set(curState);
+            mod.segments.output.fill(0);
+            mod.segments.xorInput.fill(0);
+          },
+          restore: (state: TArg<Uint8Array>) => {
+            if (!savedState32) savedState32 = u32(state);
+            curState.set(savedState32);
+          },
+        });
+        for (let pIdx = 0; pIdx < p; pIdx += maxP) {
+          const takeP = Math.min(maxP, p - pIdx);
+          const parBlockSize = blockSize32 * takeP;
+          const MAX_BATCH = Math.floor((2 * SCRYPT_BATCH) / (2 * r * takeP)) - 1;
+          if (!MAX_BATCH) throw new Error('scrypt empty batch');
+          const i32 = output.subarray(0, parBlockSize);
+          const o32 = output.subarray(parBlockSize);
+          // Fill starting block
+          const curB = B32.subarray(pIdx * blockSize32, pIdx * blockSize32 + parBlockSize);
+          V.set(curB);
+          i32.set(curB);
+          // Phase 1: SMix Fill
+          for (let i = 0; i < N - 1; ) {
+            const count = Math.min(MAX_BATCH, N - 1 - i);
+            mod.blockMix(0, takeP, r * count, count, r, takeP, 0);
+            copyFast32(V, (i + 1) * parBlockSize, o32, 0, count * parBlockSize);
+            i += count;
+            if (progress(takeP * count)) yield;
           }
-          mod.blockMix(0, takeP, r, 1, r, takeP, 1);
+          // Phase 2: SMix Mix
+          mod.blockMix(0, takeP, r, 1, r, takeP, 0);
+          copyFast32(i32, 0, o32, 0, parBlockSize);
           if (progress(takeP)) yield;
+          for (let i = 0; i < N; i++) {
+            for (let k = 0; k < takeP; k++) {
+              const laneOffset = k * blockSize32;
+              const j = i32[laneOffset + blockSize32 - 16] & (N - 1);
+              const vIdx = (j * takeP + k) * blockSize32;
+              copyFast32(x32, laneOffset, V, vIdx, blockSize32);
+            }
+            mod.blockMix(0, takeP, r, 1, r, takeP, 1);
+            if (progress(takeP)) yield;
+          }
+          // C. Final Result: Copy i32 (containing B final) back to B32
+          copyFast32(B32, pIdx * blockSize32, i32, 0, parBlockSize);
         }
-        // C. Final Result: Copy i32 (containing B final) back to B32
-        copyFast32(B32, pIdx * blockSize32, i32, 0, parBlockSize);
+        const res = _pbkdf2(pass, B, { c: 1, dkLen });
+        clean(B, V, output, x32);
+        return res;
+      } finally {
+        clean(pass);
       }
-      const res = _pbkdf2(password, B, { c: 1, dkLen });
-      clean(B, V, output, x32);
-      return res;
     },
     definition,
     platform

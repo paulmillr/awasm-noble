@@ -306,11 +306,13 @@ function blake2Init(
   let blocks = 0;
   // RFC 7693 uses digest length nn in 1..outputLen, so zero-length output is invalid here.
   if (dkLen <= 0 || dkLen > outputLen) throw new Error('outputLen bigger than keyLen');
-  const { key, salt, personalization } = opts;
+  const key = Object.hasOwn(opts, 'key') ? opts.key : undefined;
+  const salt = Object.hasOwn(opts, 'salt') ? opts.salt : undefined;
+  const personalization = Object.hasOwn(opts, 'personalization') ? opts.personalization : undefined;
   if (key !== undefined) {
+    abytes(key, undefined, 'key');
     if (key.length < 1 || key.length > outputLen)
       throw new Error('"key" expected to be undefined or of length=1..' + outputLen);
-    abytes(key);
     const keyPos = batchPos * maxBlocks * blockLen;
     // RFC 7693 §3.3: keyed BLAKE2 pads the key with zeros and prepends it as d[0],
     // so preload one full block here and report blocks=1 to the shared absorber.

@@ -291,6 +291,29 @@ describe('utils etc', () => {
     eql(await run.async(), Uint8Array.from([1]));
     eql(order, ['before-yield', 'nextTick', 'after-yield']);
   });
+  should('mkAsync closes the generator if nextTick rejects', async () => {
+    const error = new Error('nextTick failed');
+    let cleaned = false;
+    const run = u.mkAsync(function* (setup) {
+      const tick = setup({
+        total: 1,
+        asyncTick: 0,
+        nextTick: async () => {
+          throw error;
+        },
+      });
+      try {
+        if (tick()) yield;
+      } finally {
+        cleaned = true;
+      }
+    });
+    await rejects(
+      () => run.async(),
+      (cause) => cause === error
+    );
+    eql(cleaned, true);
+  });
   should('mkAsync sync setup reports completed progress for zero total', () => {
     const progress: number[] = [];
     const run = u.mkAsync(function* (setup) {

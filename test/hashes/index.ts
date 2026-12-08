@@ -7,7 +7,7 @@ const { PLATFORMS } = await import('./noble-hashes/test/platform.ts');
 const { executeKDFTests } = await import('./noble-hashes/test/generator.ts');
 const { getHashes, init } = await import('./noble-hashes/test/hashes.test.ts');
 const { TYPE_TEST } = await import('./noble-hashes/test/utils.ts');
-const { avcpTests } = await import('./noble-hashes/test/acvp.test.ts');
+const { acvpTests } = await import('./noble-hashes/test/acvp.test.ts');
 const { test: clone } = await import('./noble-hashes/test/clone.test.ts');
 const { test: blake } = await import('./noble-hashes/test/blake.test.ts');
 const { test: keccak } = await import('./noble-hashes/test/keccak.test.ts');
@@ -22,6 +22,10 @@ const BT = {
     // This mixes message checks with noble's stricter options-object policy.
     // Keep the full message contract below; awasm option handling stays unchanged.
     if (name === 'throw on wrong argument type') return it.skip(name, fn);
+    // awasm has no noble-specific 2^29-byte cap or direct typed-array traversal.
+    // blake3.test.ts checks the awasm one-shot and streaming paths independently.
+    if (name === 'BLAKE3 checks output lengths before allocating' || name === 'one-shot fast path')
+      return it.skip(name, fn);
     return it(name, fn);
   }, it),
 };
@@ -74,7 +78,7 @@ for (const k in PLATFORMS) {
       });
   });
 }
-for (const k in PLATFORMS) avcpTests(false, k, PLATFORMS[k], BT);
+for (const k in PLATFORMS) acvpTests(false, k, PLATFORMS[k], BT);
 for (const k in PLATFORMS) clone(k, PLATFORMS[k], BT);
 for (const k in PLATFORMS) blake(k, PLATFORMS[k], BT);
 for (const k in PLATFORMS) keccak(k, PLATFORMS[k], BT);

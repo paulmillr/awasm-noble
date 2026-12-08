@@ -803,8 +803,10 @@ export function mkHash<Mod extends HashMod, Opts>(
         dst.blockLen = this.blockLen;
         dst.outputLen = this.outputLen;
         dst.canXOF = this.canXOF;
-        // Copy tail / XOF cache content up to bufPos.
-        if (this.pos) copyFast(dst.buf, 0, this.buf, 0, this.pos);
+        // While absorbing, pos is the end of the pending input. While squeezing,
+        // it is the read offset and the rest of the cached output must survive cloning.
+        const buffered = this.finished ? outBlockLen : this.pos;
+        if (buffered) copyFast(dst.buf, 0, this.buf, 0, buffered);
         dst.pos = this.pos | 0;
         // Snapshot of full engine state used by restoreState().
         dst.state = copyBytes(this.state);

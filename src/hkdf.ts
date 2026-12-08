@@ -125,4 +125,7 @@ export const hkdf = (
   salt: TArg<Uint8Array | undefined>,
   info: TArg<Uint8Array | undefined>,
   length: number
-): TRet<Uint8Array> => expand(hash, extract(hash, ikm, salt), info, length);
+): TRet<Uint8Array> => {
+  anumber(length, 'length');
+  return expand(hash, extract(hash, ikm, salt), info, length);
+};

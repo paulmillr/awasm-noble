@@ -241,8 +241,8 @@ export const xsalsa20poly1305: TRet<CipherDef<any>> = /* @__PURE__ */ (() =>
     nonceLength: 24,
   }))();
 
-const AES_LEN_ENC = 'aec/(cbc-ecb): unpadded plaintext with disabled padding';
-const AES_LEN_DEC = 'aes-(cbc/ecb).decrypt ciphertext should consist of blocks with size 16';
+const AES_LEN_ENC = 'aes-(cbc/ecb): plaintext must be multiple of 16 bytes with padding disabled';
+const AES_LEN_DEC = 'aes-(cbc/ecb): ciphertext must be multiple of 16 bytes';
 const AES_PAD_EMPTY = 'aes/pcks5: empty ciphertext not allowed';
 // Match noble-ciphers invalid-padding wording for compatibility tests.
 const AES_PAD_BAD = 'aes: bad decrypt';
