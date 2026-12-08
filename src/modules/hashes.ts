@@ -257,17 +257,17 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
               }
               return nw;
             });
-            const grp = u32.shr(iter, 2);
-            const isG0 = u32.eqz(grp);
-            const isG2 = u32.eq(grp, u32.const(2));
-            const isG3 = u32.eq(grp, u32.const(3));
+            const lt5 = u32.lt(iter, u32.const(5));
+            const lt10 = u32.lt(iter, u32.const(10));
+            const lt15 = u32.lt(iter, u32.const(15));
+            const isG2 = u32.and(u32.eqz(lt10), lt15);
             const kScalar = u32.select(
-              isG0,
+              lt5,
               u32.const(0x5a827999),
               u32.select(
-                isG2,
-                u32.const(0x8f1bbcdc),
-                u32.select(isG3, u32.const(0xca62c1d6), u32.const(0x6ed9eba1))
+                lt10,
+                u32.const(0x6ed9eba1),
+                u32.select(lt15, u32.const(0x8f1bbcdc), u32.const(0xca62c1d6))
               )
             );
             const K = (T as any).splat(kScalar);
@@ -276,7 +276,7 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
               const fChi = Chi(T as any, B, C, D);
               const fXor = T.xor(B, C, D);
               const fMaj = Maj(T as any, B, C, D);
-              const F = T.select(isG0, fChi, T.select(isG2, fMaj, fXor));
+              const F = T.select(lt5, fChi, T.select(isG2, fMaj, fXor));
               const T1 = T.add(T.add(T.add(E, K), w[j]), T.add(T.rotl(A, 5), F));
               E = D;
               D = C;
