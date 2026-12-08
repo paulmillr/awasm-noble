@@ -97,6 +97,8 @@ export type HashDef<Mod extends HashMod, Opts = undefined> = {
   outputBlockLen?: number;
   /** Default digest length in bytes. */
   outputLen: number;
+  /** Optional 1-block zero-state-touching fast-path max message length in bytes. */
+  shortMaxLen?: number;
   /** Whether the hash supports variable-length XOF output. */
   canXOF?: boolean;
   /** Optional ASN.1 object identifier for fixed-output hash variants. */
@@ -350,7 +352,18 @@ export function mkHash<Mod extends HashMod, Opts>(
     inited = true;
     const { processBlocks, processOutBlocks, padding, reset } = mod;
     const BUFFER: Uint8Array = mod.segments.buffer;
+    const BUF32 = new Int32Array(BUFFER.buffer, BUFFER.byteOffset, BUFFER.byteLength >>> 2);
     const digest = BUFFER.subarray(0, outputLen);
+    const isWasm = platform === 'wasm' || platform === 'wasm_threads';
+    const shortMaxLen = def.shortMaxLen || 0;
+    const digestShort:
+      | ((len: number, blockLen: number, suffix: number, outWords64: number) => void)
+      | undefined =
+      isWasm && shortMaxLen && typeof (mod as any).digestShort === 'function'
+        ? (mod as any).digestShort
+        : undefined;
+    const outWords64 = Math.ceil(outputLen / 8);
+    const wipeWords32 = outWords64 * 2;
     const STATE: Uint8Array = mod.segments.state_chunks[0];
     const STATE_CHUNKS: ReadonlyArray<Uint8Array> = mod.segments.state_chunks;
     const maxBlocks = Math.floor(BUFFER.length / blockLen);
@@ -359,8 +372,7 @@ export function mkHash<Mod extends HashMod, Opts>(
     const outputBlocks = Math.ceil(outputLen / outBlockLen);
     if (
       typeof (mod as any).pbkdf2Chunk === 'function' &&
-      ((blockLen === 64 && outputLen === 32) ||
-        (platform !== 'js' && blockLen === 128 && outputLen === 64))
+      ((blockLen === 64 && outputLen === 32) || (isWasm && blockLen === 128 && outputLen === 64))
     ) {
       const state0 = (mod.segments as any)['state.state_chunks'][0] as Uint8Array;
       const stateOff = state0.byteOffset - STATE.byteOffset;
@@ -1045,7 +1057,22 @@ export function mkHash<Mod extends HashMod, Opts>(
       if ((setupMode.isAsync || !!opts?.onProgress) && tick(total)) yield;
       return out;
     });
-    hashImpl = (msg, opts) => hashSync(msg, opts as MergeOpts<Opts, OutputOpts>);
+    hashImpl = digestShort
+      ? (msg, opts) => {
+          if (opts === undefined && msg instanceof Uint8Array) {
+            const len = msg.length;
+            if (len <= shortMaxLen) {
+              if (len) BUFFER.set(msg, 0);
+              digestShort(len, blockLen, suffix, outWords64);
+              const out = new Uint8Array(outputLen);
+              for (let i = 0; i < outputLen; i++) out[i] = BUFFER[i];
+              for (let i = 0; i < wipeWords32; i++) BUF32[i] = 0;
+              return out as TRet<Uint8Array>;
+            }
+          }
+          return hashSync(msg, opts as MergeOpts<Opts, OutputOpts>);
+        }
+      : (msg, opts) => hashSync(msg, opts as MergeOpts<Opts, OutputOpts>);
     hashAsyncImpl = async (msg, opts?: TArg<MergeOpts<Opts, OutputOpts> & AsyncRunOpts>) => {
       const rawOpts = (opts || {}) as MergeOpts<Opts, OutputOpts> & AsyncRunOpts;
       return hashRun.async(msg, rawOpts);

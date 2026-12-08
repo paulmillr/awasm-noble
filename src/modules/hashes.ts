@@ -158,6 +158,45 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
   const rounds = 80;
   const counterLen = 8;
   const memType = toGeneric<UnsignedType, T>(type);
+  const sha1Block = <G = unknown>(
+    T: GetOps<UnsignedType, G> & OpsFnForType<UnsignedType, Val<UnsignedType, G>, Shift, any>,
+    S: Val<UnsignedType, G>[],
+    W: Val<UnsignedType, G>[]
+  ): Val<UnsignedType, G>[] => {
+    let [A, B, C, D, E] = S;
+    const prev = [A, B, C, D, E];
+    // 16-word rolling message schedule keeps register pressure low and schedules E+K+W off the critical path.
+    for (let i = 0; i < rounds; i++) {
+      const idx = i & 15;
+      if (i >= 16) {
+        W[idx] = T.rotl(
+          T.xor(T.xor(W[(i - 3) & 15], W[(i - 8) & 15]), T.xor(W[(i - 14) & 15], W[idx])),
+          1
+        );
+      }
+      let F, K;
+      if (i < 20) {
+        F = Chi(T, B, C, D);
+        K = 0x5a827999;
+      } else if (i < 40) {
+        F = T.xor(B, C, D);
+        K = 0x6ed9eba1;
+      } else if (i < 60) {
+        F = Maj(T, B, C, D);
+        K = 0x8f1bbcdc;
+      } else {
+        F = T.xor(B, C, D);
+        K = 0xca62c1d6;
+      }
+      const T1 = T.add(T.add(T.add(E, T.const(K)), W[idx]), T.add(T.rotl(A, 5), F));
+      E = D;
+      D = C;
+      C = T.rotl(B, 30);
+      B = A;
+      A = T1;
+    }
+    return [A, B, C, D, E].map((v, idx) => T.add(v, prev[idx]));
+  };
   const mod = new Module('sha1')
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 5) }))
     .mem('buffer', array(memType, { swapEndianness: true }, CHUNKS, 16))
@@ -185,47 +224,30 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
         let S = state.get();
         let cnt = counter.get();
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
-          let [A, B, C, D, E] = S;
-          const prev = [A, B, C, D, E];
           const W = readMSG(f, buffer[chunkPos]);
-          // 16-word rolling message schedule keeps register pressure low and schedules E+K+W off the critical path.
-          for (let i = 0; i < rounds; i++) {
-            const idx = i & 15;
-            if (i >= 16) {
-              W[idx] = T.rotl(
-                T.xor(T.xor(W[(i - 3) & 15], W[(i - 8) & 15]), T.xor(W[(i - 14) & 15], W[idx])),
-                1
-              );
-            }
-            let F, K;
-            if (i < 20) {
-              F = Chi(T, B, C, D);
-              K = 0x5a827999;
-            } else if (i < 40) {
-              F = T.xor(B, C, D);
-              K = 0x6ed9eba1;
-            } else if (i < 60) {
-              F = Maj(T, B, C, D);
-              K = 0x8f1bbcdc;
-            } else {
-              F = T.xor(B, C, D);
-              K = 0xca62c1d6;
-            }
-            const T1 = T.add(T.add(T.add(E, T.const(K)), W[idx]), T.add(T.rotl(A, 5), F));
-            E = D;
-            D = C;
-            C = T.rotl(B, 30);
-            B = A;
-            A = T1;
-          }
           cnt = u64.add(cnt, blockLen64);
-          // Add the compressed chunk to the current hash value
-          return [cnt, [A, B, C, D, E].map((v, idx) => T.add(v, prev[idx]))];
+          return [cnt, sha1Block(T as any, S as any, W as any) as any];
         });
         counter.set(cnt);
         state.set(S);
       }
     )
+    .fn('digestShort', ['u32', 'u32', 'u32', 'u32'], 'void', (f, len) => {
+      if (!f.flags.native64bit) return;
+      const { u32 } = f.types;
+      const T = f.getTypeGeneric<UnsignedType, T>(type, 1);
+      const buf0 = f.memory.buffer[0];
+      buf0
+        .as8()
+        .range(len, u32.sub(u32.const(64), len))
+        .zero();
+      buf0.as8()[len].set(u32.const(0x80));
+      buf0[15].set(T.fromN('u32', u32.shl(len, 3)));
+      const W = readMSG(f, buf0);
+      const iv = Array.from(constants.SHA1_IV, (v) => T.const(v as any));
+      const out = sha1Block(T as any, iv as any, W as any) as any;
+      for (let i = 0; i < 5; i++) buf0[i].set(out[i]);
+    })
     .use(digestFn());
   return mod;
 }
@@ -339,6 +361,28 @@ export function genSha2<T extends UnsignedType>(
         return [nextU, nextT];
       });
       f.memory.buffer[0].set([...uOut, ...tOut]);
+    })
+    .fn('digestShort', ['u32', 'u32', 'u32', 'u32'], 'void', (f, len) => {
+      if (!f.flags.native64bit) return;
+      const { u32, u64 } = f.types;
+      const T = f.getTypeGeneric<UnsignedType, T>(type, 1);
+      const K = Array.from(K2).map((i: any) => T.const(i));
+      const SH = shifts.map((i) => i);
+      const blkBytes = is32 ? 64 : 128;
+      const buf0 = f.memory.buffer[0];
+      buf0
+        .as8()
+        .range(len, u32.sub(u32.const(blkBytes), len))
+        .zero();
+      buf0.as8()[len].set(u32.const(0x80));
+      buf0[15].set(
+        is32 ? T.fromN('u32', u32.shl(len, 3)) : T.fromN('u64', u64.shl(u64.fromN('u32', len), 3))
+      );
+      const W = readMSG(f, buf0);
+      const ivSrc = is32 ? Array.from(constants.SHA256_IV) : constants.B2B_IV_U64;
+      const iv = ivSrc.map((v) => T.const(v as any));
+      const out = sha2Block(T as any, iv as any, W as any, K as any, SH) as any;
+      for (let i = 0; i < 8; i++) buf0[i].set(out[i]);
     })
     .use(digestFn());
   return mod;
@@ -632,6 +676,38 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
         state.set(S);
       }
     )
+    .fn(
+      'digestShort',
+      ['u32', 'u32', 'u32', 'u32'],
+      'void',
+      (f, len, blockLen, suffix, outWords) => {
+        if (!f.flags.native64bit) return;
+        const { u32, u64 } = f.types;
+        const T = f.getTypeGeneric<UnsignedType, T>(type, 1);
+        f.ifElse(u64.eqz(f.memory.rc[0].get()), [], () => {
+          for (let i = 0; i < constants.SHA3_IOTA.length; i++)
+            f.memory.rc[i].set(u64.const(constants.SHA3_IOTA[i]));
+        });
+        const buf8 = f.memory.buffer.as8();
+        buf8.range(len, u32.sub(blockLen, len)).zero();
+        buf8[len].mut.xor(suffix);
+        buf8[u32.sub(blockLen, u32.const(1))].mut.xor(u32.const(0x80));
+        let S: Val<any, T>[] = new Array(25).fill(T.const(_0n));
+        S = keccakBlockLenCb(f, S, blockLen, (S, i) => {
+          S[i] = readMSG(f, f.memory.buffer[i]);
+        });
+        [S] = keccakFn(f, type, S, rounds, 1);
+        f.block([], () => {
+          for (let i = 0; i < 2; i++) f.memory.buffer[i].set(S[i]);
+          f.brIf(0, u32.le(outWords, u32.const(2)));
+          for (let i = 2; i < 4; i++) f.memory.buffer[i].set(S[i]);
+          f.brIf(0, u32.le(outWords, u32.const(4)));
+          for (let i = 4; i < 6; i++) f.memory.buffer[i].set(S[i]);
+          f.brIf(0, u32.le(outWords, u32.const(6)));
+          for (let i = 6; i < 8; i++) f.memory.buffer[i].set(S[i]);
+        });
+      }
+    )
     .use(digestFn());
   return mod;
 }
@@ -639,6 +715,59 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
 export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
   const counterLen = 8;
   const memType = toGeneric<UnsignedType, T>(type);
+  const ripemdBlock = <G = unknown>(
+    T: GetOps<UnsignedType, G> & OpsFnForType<UnsignedType, Val<UnsignedType, G>, Shift, any>,
+    S: Val<UnsignedType, G>[],
+    W: Val<UnsignedType, G>[]
+  ): Val<UnsignedType, G>[] => {
+    const prev = S;
+    let [al, bl, cl, dl, el] = S;
+    let [ar, br, cr, dr, er] = S;
+    const ripemd_f = (
+      group: number,
+      x: Val<UnsignedType, G>,
+      y: Val<UnsignedType, G>,
+      z: Val<UnsignedType, G>
+    ) => {
+      if (group === 0) return T.xor(x, y, z);
+      if (group === 1) return Chi(T, x, y, z);
+      if (group === 2) return T.xor(T.or(x, T.not(y)), z);
+      if (group === 3) return Chi(T, z, x, y);
+      return T.xor(x, T.or(y, T.not(z)));
+    };
+    for (let group = 0; group < 5; group++) {
+      const rGroup = 4 - group;
+      const hbl = constants.RIPEMD160_Kl160[group];
+      const hbr = constants.RIPEMD160_Kr160[group];
+      const rl = constants.RIPEMD160_idxL[group];
+      const rr = constants.RIPEMD160_idxR[group];
+      const sl = constants.RIPEMD160_shiftsL160[group];
+      const sr = constants.RIPEMD160_shiftsR160[group];
+      for (let i = 0; i < 16; i++) {
+        const lBase = hbl ? T.add(T.add(al, W[rl[i]]), T.const(hbl)) : T.add(al, W[rl[i]]);
+        const rBase = hbr ? T.add(T.add(ar, W[rr[i]]), T.const(hbr)) : T.add(ar, W[rr[i]]);
+        const tl = T.add(T.rotl(T.add(lBase, ripemd_f(group, bl, cl, dl)), sl[i]), el);
+        const tr = T.add(T.rotl(T.add(rBase, ripemd_f(rGroup, br, cr, dr)), sr[i]), er);
+        al = el;
+        el = dl;
+        dl = T.rotl(cl, 10);
+        cl = bl;
+        bl = tl;
+        ar = er;
+        er = dr;
+        dr = T.rotl(cr, 10);
+        cr = br;
+        br = tr;
+      }
+    }
+    return [
+      T.add(prev[1], cl, dr),
+      T.add(prev[2], dl, er),
+      T.add(prev[3], el, ar),
+      T.add(prev[4], al, br),
+      T.add(prev[0], bl, cr),
+    ];
+  };
   const mod = new Module('ripemd')
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 5) }))
     .mem('buffer', array(memType, {}, CHUNKS, 16))
@@ -663,68 +792,33 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
         const { state, counter } = f.memory.state.lanes(lanes)[batchPos];
         const buffer = f.memory.buffer.reshape(batchPos, maxBlocks, 16).lanes(lanes)[batchPos];
         const blockLen64 = u64.fromN('u32', blockLen);
-        type TVal = Val<UnsignedType, T>;
         let S = state.get();
         let cnt = counter.get();
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
-          const prev = S;
           const W = readMSG(f, buffer[chunkPos]);
-          let [al, bl, cl, dl, el] = S;
-          let [ar, br, cr, dr, er] = S;
-
-          // Instead of iterating 0 to 80, we split it into 5 groups
-          // And use the groups in constants, functions, etc. Much simpler
-          function ripemd_f(group: number, x: TVal, y: TVal, z: TVal) {
-            if (group === 0) return T.xor(x, y, z);
-            if (group === 1) return Chi(T, x, y, z);
-            if (group === 2) return T.xor(T.or(x, T.not(y)), z);
-            if (group === 3) return Chi(T, z, x, y);
-            return T.xor(x, T.or(y, T.not(z)));
-          }
-          // 1:1 interleaved L/R chains expose 2x ILP across the independent left and right datapaths.
-          for (let group = 0; group < 5; group++) {
-            const rGroup = 4 - group;
-            const hbl = constants.RIPEMD160_Kl160[group];
-            const hbr = constants.RIPEMD160_Kr160[group];
-            const rl = constants.RIPEMD160_idxL[group];
-            const rr = constants.RIPEMD160_idxR[group];
-            const sl = constants.RIPEMD160_shiftsL160[group];
-            const sr = constants.RIPEMD160_shiftsR160[group];
-            for (let i = 0; i < 16; i++) {
-              const lBase = hbl ? T.add(T.add(al, W[rl[i]]), T.const(hbl)) : T.add(al, W[rl[i]]);
-              const rBase = hbr ? T.add(T.add(ar, W[rr[i]]), T.const(hbr)) : T.add(ar, W[rr[i]]);
-              const tl = T.add(T.rotl(T.add(lBase, ripemd_f(group, bl, cl, dl)), sl[i]), el);
-              const tr = T.add(T.rotl(T.add(rBase, ripemd_f(rGroup, br, cr, dr)), sr[i]), er);
-              al = el;
-              el = dl;
-              dl = T.rotl(cl, 10);
-              cl = bl;
-              bl = tl;
-              ar = er;
-              er = dr;
-              dr = T.rotl(cr, 10);
-              cr = br;
-              br = tr;
-            }
-          }
           cnt = u64.add(cnt, blockLen64);
-          // RIPEMD-160 recombines the left and right lines with this fixed word permutation,
-          // not by adding the two lanes back in place.
-          return [
-            cnt,
-            [
-              T.add(prev[1], cl, dr),
-              T.add(prev[2], dl, er),
-              T.add(prev[3], el, ar),
-              T.add(prev[4], al, br),
-              T.add(prev[0], bl, cr),
-            ],
-          ];
+          return [cnt, ripemdBlock(T as any, S as any, W as any) as any];
         });
         counter.set(cnt);
         state.set(S);
       }
     )
+    .fn('digestShort', ['u32', 'u32', 'u32', 'u32'], 'void', (f, len) => {
+      if (!f.flags.native64bit) return;
+      const { u32 } = f.types;
+      const T = f.getTypeGeneric<UnsignedType, T>(type, 1);
+      const buf0 = f.memory.buffer[0];
+      buf0
+        .as8()
+        .range(len, u32.sub(u32.const(64), len))
+        .zero();
+      buf0.as8()[len].set(u32.const(0x80));
+      buf0[14].set(T.fromN('u32', u32.shl(len, 3)));
+      const W = readMSG(f, buf0);
+      const iv = Array.from(constants.RIPEMD160_IV, (v) => T.const(v as any));
+      const out = ripemdBlock(T as any, iv as any, W as any) as any;
+      for (let i = 0; i < 5; i++) buf0[i].set(out[i]);
+    })
     .use(digestFn());
   return mod;
 }
@@ -733,6 +827,40 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
   const rounds = 64;
   const counterLen = 8;
   const memType = toGeneric<UnsignedType, T>(type);
+  const md5Block = <G = unknown>(
+    T: GetOps<UnsignedType, G> & OpsFnForType<UnsignedType, Val<UnsignedType, G>, Shift, any>,
+    S: Val<UnsignedType, G>[],
+    W: Val<UnsignedType, G>[]
+  ): Val<UnsignedType, G>[] => {
+    const prev = S;
+    let [A, B, C, D] = S;
+    for (let i = 0; i < rounds; i++) {
+      let F, g, s;
+      if (i < 16) {
+        F = Chi(T, B, C, D);
+        g = i;
+        s = [7, 12, 17, 22];
+      } else if (i < 32) {
+        F = Chi(T, D, B, C);
+        g = (5 * i + 1) % 16;
+        s = [5, 9, 14, 20];
+      } else if (i < 48) {
+        F = T.xor(B, C, D);
+        g = (3 * i + 5) % 16;
+        s = [4, 11, 16, 23];
+      } else {
+        F = T.xor(C, T.or(B, T.not(D)));
+        g = (7 * i) % 16;
+        s = [6, 10, 15, 21];
+      }
+      F = T.add(T.add(T.add(A, T.const(constants.MD5_K[i])), W[g]), F);
+      A = D;
+      D = C;
+      C = B;
+      B = T.add(B, T.rotl(F, s[i % 4]));
+    }
+    return [A, B, C, D].map((v, idx) => T.add(v, prev[idx]));
+  };
   const mod = new Module('md5')
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 4) }))
     .mem('buffer', array(memType, {}, CHUNKS, 16))
@@ -754,51 +882,36 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
         const blocks = perBatch;
         const u64 = f.getType('u64', lanes);
         const T = f.getTypeGeneric<UnsignedType, T>(type, lanes);
-
         const { state, counter } = f.memory.state.lanes(lanes)[batchPos];
         const buffer = f.memory.buffer.reshape(batchPos, maxBlocks, 16).lanes(lanes)[batchPos];
         const blockLen64 = u64.fromN('u32', blockLen);
         let S = state.get();
         let cnt = counter.get();
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
-          const prev = S;
           const W = readMSG(f, buffer[chunkPos]);
-          let [A, B, C, D] = S;
-          for (let i = 0; i < rounds; i++) {
-            let F, g, s;
-            if (i < 16) {
-              F = Chi(T, B, C, D);
-              g = i;
-              s = [7, 12, 17, 22];
-            } else if (i < 32) {
-              // MD5 round 2 `G(X,Y,Z) = XZ v Y not(Z)` is the same choice primitive
-              // as round 1 after rotating the arguments to `(D, B, C)`.
-              F = Chi(T, D, B, C);
-              g = (5 * i + 1) % 16;
-              s = [5, 9, 14, 20];
-            } else if (i < 48) {
-              F = T.xor(B, C, D);
-              g = (3 * i + 5) % 16;
-              s = [4, 11, 16, 23];
-            } else {
-              F = T.xor(C, T.or(B, T.not(D))); // F = C ^ (B | ~D);
-              g = (7 * i) % 16;
-              s = [6, 10, 15, 21];
-            }
-            F = T.add(T.add(T.add(A, T.const(constants.MD5_K[i])), W[g]), F);
-            A = D;
-            D = C;
-            C = B;
-            B = T.add(B, T.rotl(F, s[i % 4]));
-          }
           cnt = u64.add(cnt, blockLen64);
-          // Add the compressed chunk to the current hash value
-          return [cnt, [A, B, C, D].map((v, idx) => T.add(v, prev[idx]))];
+          return [cnt, md5Block(T as any, S as any, W as any) as any];
         });
         counter.set(cnt);
         state.set(S);
       }
     )
+    .fn('digestShort', ['u32', 'u32', 'u32', 'u32'], 'void', (f, len) => {
+      if (!f.flags.native64bit) return;
+      const { u32 } = f.types;
+      const T = f.getTypeGeneric<UnsignedType, T>(type, 1);
+      const buf0 = f.memory.buffer[0];
+      buf0
+        .as8()
+        .range(len, u32.sub(u32.const(64), len))
+        .zero();
+      buf0.as8()[len].set(u32.const(0x80));
+      buf0[14].set(T.fromN('u32', u32.shl(len, 3)));
+      const W = readMSG(f, buf0);
+      const iv = Array.from(constants.MD5_IV, (v) => T.const(v as any));
+      const out = md5Block(T as any, iv as any, W as any) as any;
+      for (let i = 0; i < 4; i++) buf0[i].set(out[i]);
+    })
     .use(digestFn());
   return mod;
 }
@@ -1069,6 +1182,34 @@ export function genBlake2<T extends UnsignedType>(
         state.set(V);
       }
     )
+    .fn('digestShort', ['u32', 'u32', 'u32', 'u32'], 'void', (f, len) => {
+      if (!f.flags.native64bit) return;
+      const { u32 } = f.types;
+      const is32 = type.startsWith('u32');
+      const blkBytes = is32 ? 64 : 128;
+      const T = f.getTypeGeneric<UnsignedType, T>(type, 1);
+      const buf0 = f.memory.buffer[0];
+      buf0
+        .as8()
+        .range(len, u32.sub(u32.const(blkBytes), len))
+        .zero();
+      const MSG = readMSG(f, buf0);
+      const ivConsts = Array.from(IV, (v: any) => T.const(v));
+      const param0 = is32 ? 0x01010020 : BigInt(0x01010040);
+      const prev = [
+        T.const(
+          (is32
+            ? (IV[0] ^ (param0 as number)) >>> 0
+            : (IV[0] as bigint) ^ (param0 as bigint)) as any
+        ),
+        ...ivConsts.slice(1),
+      ];
+      const V0 = [...prev, ...ivConsts];
+      V0[12] = T.xor(V0[12], T.fromN('u32', len));
+      V0[14] = T.not(V0[14]);
+      const V = blakeFn(T, rounds, shifts, S, V0, MSG);
+      for (let i = 0; i < 8; i++) buf0[i].set(T.xor(prev[i], V[i], V[8 + i]));
+    })
     .use(digestFn());
   return mod;
 }
@@ -1837,6 +1978,30 @@ export function genBlake3(_type: TypeName, _opts = {}) {
           f.functions.processOutBlocks.call(zero, one, outBlocks, maxOutBlocks, outBlockLen, one);
         });
       }
-    );
+    )
+    .fn('digestShort', ['u32', 'u32', 'u32', 'u32'], 'void', (f, len) => {
+      if (!f.flags.native64bit) return;
+      const { u32: T } = f.types;
+      const { CHUNK_START, CHUNK_END, ROOT } = constants.B3_Flags;
+      const buf0 = f.memory.buffer.reshape(CHUNKS, 16)[0];
+      buf0
+        .as8()
+        .range(len, T.sub(T.const(64), len))
+        .zero();
+      const MSG = readMSG(f, buf0);
+      const iv = Array.from(IV, (v) => T.const(v));
+      const zero = T.const(0);
+      const V = blakeFn(
+        T,
+        rounds,
+        shifts,
+        sigma,
+        [...iv, ...iv.slice(0, 4), zero, zero, len, T.const(CHUNK_START | CHUNK_END | ROOT)],
+        MSG
+      );
+      f.memory.buffer
+        .reshape(CHUNKS * 2, 8)[0]
+        .set(V.slice(0, 8).map((v, i) => T.xor(v, V[8 + i])));
+    });
   return mod;
 }
