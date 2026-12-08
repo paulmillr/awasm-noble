@@ -7,7 +7,7 @@ import type { CipherDef, CipherOpts } from './ciphers-abstract.ts';
 import { ARX_SIGMA16, ARX_SIGMA32 } from './constants.ts';
 import type { Modules } from './modules/index.ts';
 import type * as TYPES from './targets/types.ts';
-import { abytes, anumber, u32, type TArg, type TRet } from './utils.ts';
+import { abytes, anumber, type TArg, type TRet } from './utils.ts';
 
 export const limit = (name: string, min: number, max: number) => (value: number) => {
   if (!Number.isSafeInteger(value) || min > value || value > max) {
@@ -16,9 +16,16 @@ export const limit = (name: string, min: number, max: number) => (value: number)
   }
 };
 
-const setCounter = (counterSeg: TArg<Uint32Array>, counter: number) => {
-  counterSeg[0] = counter >>> 0;
-  counterSeg[1] = 0;
+const setCounterBytes = (c: TArg<Uint8Array>, counter: number) => {
+  const v = counter >>> 0;
+  c[0] = v & 0xff;
+  c[1] = (v >>> 8) & 0xff;
+  c[2] = (v >>> 16) & 0xff;
+  c[3] = (v >>> 24) & 0xff;
+  c[4] = 0;
+  c[5] = 0;
+  c[6] = 0;
+  c[7] = 0;
 };
 
 export type ArxOpts = {
@@ -80,7 +87,7 @@ export const initArx = (
   mod.segments['state.key'].set(k);
   const nonceBytes = mod.segments['state.nonce'].length;
   mod.segments['state.nonce'].set(n.length === nonceBytes ? n : n.subarray(0, nonceBytes));
-  setCounter(u32(mod.segments['state.counter']), counter);
+  setCounterBytes(mod.segments['state.counter'], counter);
 };
 // Factory-time validation: mkCipher init is lazy.
 const validateArx = (
@@ -197,14 +204,16 @@ const arxAeadBase = (
     const iv = nonce as Uint8Array;
     const aadBytes = withAAD ? (aad as Uint8Array | undefined) : undefined;
     initArx(mod, key, iv, undefined, cfg);
-    const [aadLo, aadHi] = splitLen(aadBytes ? aadBytes.length : 0);
+    const aadLen = aadBytes ? aadBytes.length : 0;
+    const aadLo = aadLen >>> 0;
+    const aadHi = Math.floor(aadLen / 0x100000000) >>> 0;
     if (dir === 'encrypt') mod.encryptInit(aadLo, aadHi);
     else mod.decryptInit(aadLo, aadHi);
     if (aadBytes && aadBytes.length) aadBlocks(mod, aadBytes);
   },
   getTag: (mod) => {
     mod.tagFinish();
-    return mod.segments['state.poly.tag'].subarray(0, 16) as TRet<Uint8Array>;
+    return mod.segments['state.poly.tag'] as TRet<Uint8Array>;
   },
 });
 
@@ -359,14 +368,6 @@ export const ctr: TRet<CipherDef<TYPES.AES_CTR>> = {
   },
 };
 
-// AEAD backends take 64-bit length inputs as [lo, hi] u32 words via u64.fromN('u32', ...).
-const _0xffffffffn = /* @__PURE__ */ BigInt(0xffffffff);
-const _32n = /* @__PURE__ */ BigInt(32);
-const splitLen = (len: number) => {
-  const v = BigInt(len);
-  return [Number(v & _0xffffffffn), Number((v >> _32n) & _0xffffffffn)];
-};
-
 // Feed full blocks through the module buffer, zero-filling the unused tail so callbacks can finalize partial last blocks safely.
 const streamBlocks = (
   mod: any,
@@ -417,15 +418,23 @@ export const gcm: TRet<CipherDef<TYPES.AES_GCM>> = {
     if (iv.length === 12) {
       mod.segments['state.nonce'].set(iv);
     }
-    const [aadLo, aadHi] = splitLen(aadBytes ? aadBytes.length : 0);
-    const nonceBits = iv.length === 12 ? [0, 0] : splitLen(iv.length * 8);
+    const aadLen = aadBytes ? aadBytes.length : 0;
+    const aadLo = aadLen >>> 0;
+    const aadHi = Math.floor(aadLen / 0x100000000) >>> 0;
+    let nonceBitsLo = 0;
+    let nonceBitsHi = 0;
+    if (iv.length !== 12) {
+      const nb = iv.length * 8;
+      nonceBitsLo = nb >>> 0;
+      nonceBitsHi = Math.floor(nb / 0x100000000) >>> 0;
+    }
     if (dir === 'encrypt')
-      mod.encryptInit(key.length, iv.length, nonceBits[0], nonceBits[1], aadLo, aadHi);
-    else mod.decryptInit(key.length, iv.length, nonceBits[0], nonceBits[1], aadLo, aadHi);
+      mod.encryptInit(key.length, iv.length, nonceBitsLo, nonceBitsHi, aadLo, aadHi);
+    else mod.decryptInit(key.length, iv.length, nonceBitsLo, nonceBitsHi, aadLo, aadHi);
     mod.aadInit();
     if (iv.length !== 12) {
       aadBlocks(mod, iv);
-      mod.nonceFinish(nonceBits[0], nonceBits[1]);
+      mod.nonceFinish(nonceBitsLo, nonceBitsHi);
     }
     if (aadBytes && aadBytes.length) {
       aadBlocks(mod, aadBytes);
@@ -433,7 +442,7 @@ export const gcm: TRet<CipherDef<TYPES.AES_GCM>> = {
   },
   getTag: (mod) => {
     mod.tagFinish();
-    return mod.segments['state.tag'].subarray(0, 16) as TRet<Uint8Array>;
+    return mod.segments['state.tag'] as TRet<Uint8Array>;
   },
 };
 
@@ -474,12 +483,14 @@ export const gcmsiv: TRet<CipherDef<TYPES.AES_GCMSIV>> = /* @__PURE__ */ (() => 
       const aadBytes = aad as Uint8Array | undefined;
       mod.segments['state.key'].set(key);
       mod.segments['state.nonce'].set(iv);
-      const [aadLo, aadHi] = splitLen(aadBytes ? aadBytes.length : 0);
+      const aadLen = aadBytes ? aadBytes.length : 0;
+      const aadLo = aadLen >>> 0;
+      const aadHi = Math.floor(aadLen / 0x100000000) >>> 0;
       if (dir === 'encrypt') mod.encryptInit(key.length, aadLo, aadHi);
       else mod.decryptInit(key.length, aadLo, aadHi);
       if (aadBytes && aadBytes.length) aadBlocks(mod, aadBytes);
     },
-    getTag: (mod) => mod.segments['state.tag'].subarray(0, 16) as TRet<Uint8Array>,
+    getTag: (mod) => mod.segments['state.tag'] as TRet<Uint8Array>,
   };
 })();
 

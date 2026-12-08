@@ -526,7 +526,8 @@ export const mkCipher = <Mod extends CipherMod>(
             }
           }
           cleanInput();
-          return out.subarray(0, tagPrefix + outPos + tagSuffix) as TRet<Uint8Array>;
+          const finalLen = tagPrefix + outPos + tagSuffix;
+          return (finalLen === out.length ? out : out.subarray(0, finalLen)) as TRet<Uint8Array>;
         } finally {
           if (work2Owned && work2 !== work) cleanFast(work2);
           if (workOwned) cleanFast(work);
@@ -789,7 +790,8 @@ export const mkCipher = <Mod extends CipherMod>(
           }
         }
         cleanInput();
-        return out.subarray(0, tagPrefix + outPos + tagSuffix) as TRet<Uint8Array>;
+        const finalLen = tagPrefix + outPos + tagSuffix;
+        return (finalLen === out.length ? out : out.subarray(0, finalLen)) as TRet<Uint8Array>;
       } finally {
         reset(maxWritten);
       }

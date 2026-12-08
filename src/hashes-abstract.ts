@@ -287,6 +287,20 @@ export type HashInstance<Opts> = Asyncify<
 
 const BRAND = /* @__PURE__ */ Symbol('hash_impl_brand');
 const brandSet = /* @__PURE__ */ new WeakSet<object>();
+export const EMPTY_HASH_OPTS: Readonly<Record<string, never>> = /* @__PURE__ */ Object.freeze({});
+
+export type Pbkdf2FastFn = (
+  ipadState: Uint8Array,
+  opadState: Uint8Array,
+  u: Uint8Array,
+  t: Uint8Array,
+  iters: number
+) => void;
+const pbkdf2FastMap = /* @__PURE__ */ new WeakMap<object, () => Pbkdf2FastFn | undefined>();
+export function getPbkdf2Fast(hash: object): Pbkdf2FastFn | undefined {
+  return pbkdf2FastMap.get(hash)?.();
+}
+
 function isBranded(x: unknown): x is object {
   return typeof x === 'function' || (typeof x === 'object' && x !== null)
     ? brandSet.has(x as object)
@@ -328,6 +342,7 @@ export function mkHash<Mod extends HashMod, Opts>(
   ) => Promise<TRet<Uint8Array[]>>;
   let createImpl: (opts?: TArg<CreateOpts<Opts>>) => TRet<HashStream<Opts>>;
   let cleanStateImpl: (state: TArg<HashState>) => void;
+  let pbkdf2ChunkImpl: Pbkdf2FastFn | undefined;
   let inited = false;
   function lazyInit() {
     if (inited) throw new Error('second lazyInit call');
@@ -342,6 +357,31 @@ export function mkHash<Mod extends HashMod, Opts>(
     const chunks = maxBlocks - 2; // 2 for padding
     const maxOutBlocks = Math.floor(BUFFER.length / outBlockLen);
     const outputBlocks = Math.ceil(outputLen / outBlockLen);
+    if (
+      typeof (mod as any).pbkdf2Chunk === 'function' &&
+      ((blockLen === 64 && outputLen === 32) ||
+        (platform !== 'js' && blockLen === 128 && outputLen === 64))
+    ) {
+      const state0 = (mod.segments as any)['state.state_chunks'][0] as Uint8Array;
+      const stateOff = state0.byteOffset - STATE.byteOffset;
+      const pbkdf2Fn = (mod as any).pbkdf2Chunk as (iters: number) => void;
+      const uBuf = BUFFER.subarray(0, outputLen);
+      const tBuf = BUFFER.subarray(outputLen, 2 * outputLen);
+      const opadBuf = BUFFER.subarray(blockLen, blockLen + outputLen);
+      pbkdf2ChunkImpl = (ipadExport, opadExport, u, t, iters) => {
+        state0.set(ipadExport.subarray(stateOff, stateOff + outputLen));
+        opadBuf.set(opadExport.subarray(stateOff, stateOff + outputLen));
+        uBuf.set(u);
+        tBuf.set(t);
+        try {
+          pbkdf2Fn(iters);
+          u.set(uBuf);
+          t.set(tBuf);
+        } finally {
+          reset(0, 1, blockLen + outputLen, outBlockLen, maxOutBlocks);
+        }
+      };
+    }
     const parallelChunks = Math.min(
       STATE_CHUNKS.length,
       Math.floor(BUFFER.length / (blockLen * 3)), // At least 3 input blocks (for padding).
@@ -848,7 +888,8 @@ export function mkHash<Mod extends HashMod, Opts>(
         let written = BUFFER.length;
         try {
           const blocks =
-            init?.(0, maxBlocks, mod, hash, {} as MergeOpts<Opts, OutputOpts>, true)?.blocks ?? 0;
+            init?.(0, maxBlocks, mod, hash, EMPTY_HASH_OPTS as MergeOpts<Opts, OutputOpts>, true)
+              ?.blocks ?? 0;
           const length = blocks * blockLen + msg.length;
           if (mod.digest && length <= chunks * blockLen) {
             BUFFER.set(msg, blocks * blockLen);
@@ -1104,6 +1145,10 @@ export function mkHash<Mod extends HashMod, Opts>(
   });
   Object.defineProperty(hash, BRAND, { value: true, enumerable: false });
   brandSet.add(hash);
+  pbkdf2FastMap.set(hash, () => {
+    if (!inited) lazyInit();
+    return pbkdf2ChunkImpl;
+  });
   return Object.freeze(hash) as TRet<HashInstance<Opts>>;
 }
 
@@ -1618,7 +1663,7 @@ export function mkHashStub<Mod extends HashMod, Opts>(
   ): asserts inner is HashInstance<Opts> {
     if (inner === undefined) throw new Error('implementation not installed');
   }
-  const hash = ((msg, opts = {} as Opts & OutputOpts) => {
+  const hash = ((msg, opts?: MergeOpts<Opts, OutputOpts>) => {
     checkInner(inner);
     return inner(msg, opts);
   }) as HashInstance<Opts> & Stub<Opts>;
@@ -1678,6 +1723,9 @@ export function mkHashStub<Mod extends HashMod, Opts>(
       // which means it is impossible to use same blockLen/outputLen hash from different definition
       if (impl.getDefinition() !== def) throw new Error('wrong implementation definition');
       inner = impl as HashInstance<Opts>;
+      const getter = pbkdf2FastMap.get(impl as object);
+      if (getter) pbkdf2FastMap.set(hash, getter);
+      else pbkdf2FastMap.delete(hash);
     },
     canXOF,
     outputLen,
