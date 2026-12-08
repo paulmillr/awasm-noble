@@ -38,6 +38,7 @@ export const sha3_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   blockLen: 144,
   outputLen: 28,
   outputBlockLen: 144,
+  shortMaxLen: 142,
   oid: /* @__PURE__ */ oidNist(0x07),
   init: initKeccak,
 });
@@ -46,6 +47,7 @@ export const sha3_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   blockLen: 136,
   outputLen: 32,
   outputBlockLen: 136,
+  shortMaxLen: 134,
   oid: /* @__PURE__ */ oidNist(0x08),
   init: initKeccak,
 });
@@ -54,6 +56,7 @@ export const sha3_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   blockLen: 104,
   outputLen: 48,
   outputBlockLen: 104,
+  shortMaxLen: 102,
   oid: /* @__PURE__ */ oidNist(0x09),
   init: initKeccak,
 });
@@ -62,6 +65,7 @@ export const sha3_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   blockLen: 72,
   outputLen: 64,
   outputBlockLen: 72,
+  shortMaxLen: 70,
   oid: /* @__PURE__ */ oidNist(0x0a),
   init: initKeccak,
 });
@@ -73,6 +77,7 @@ export const keccak_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   blockLen: 144,
   outputLen: 28,
   outputBlockLen: 144,
+  shortMaxLen: 142,
   init: initKeccak,
 });
 export const keccak_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
@@ -80,6 +85,7 @@ export const keccak_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   blockLen: 136,
   outputLen: 32,
   outputBlockLen: 136,
+  shortMaxLen: 134,
   init: initKeccak,
 });
 export const keccak_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
@@ -87,6 +93,7 @@ export const keccak_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   blockLen: 104,
   outputLen: 48,
   outputBlockLen: 104,
+  shortMaxLen: 102,
   init: initKeccak,
 });
 export const keccak_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
@@ -94,6 +101,7 @@ export const keccak_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   blockLen: 72,
   outputLen: 64,
   outputBlockLen: 72,
+  shortMaxLen: 70,
   init: initKeccak,
 });
 // FIPS 202 §6.2: SHAKE128 uses the 1111 domain suffix.
@@ -104,6 +112,7 @@ export const shake128: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   blockLen: 168,
   outputLen: 16,
   outputBlockLen: 168,
+  shortMaxLen: 166,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0b),
   init: initKeccak,
@@ -116,6 +125,7 @@ export const shake256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   blockLen: 136,
   outputLen: 32,
   outputBlockLen: 136,
+  shortMaxLen: 134,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0c),
   init: initKeccak,
@@ -128,6 +138,7 @@ export const shake128_32: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object
   blockLen: 168,
   outputLen: 32,
   outputBlockLen: 168,
+  shortMaxLen: 166,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0b),
   init: initKeccak,
@@ -140,6 +151,7 @@ export const shake256_64: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object
   blockLen: 136,
   outputLen: 64,
   outputBlockLen: 136,
+  shortMaxLen: 134,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0c),
   init: initKeccak,
@@ -147,6 +159,7 @@ export const shake256_64: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object
 export const sha256: TRet<HashDef<TYPES.SHA256>> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 32,
+  shortMaxLen: 55,
   oid: /* @__PURE__ */ oidNist(0x01),
   init: (batchPos, _maxBlocks, mod) => {
     mod.segments['state.state_chunks'][batchPos].set(constants.SHA256_IV_U8);
@@ -169,6 +182,7 @@ export const sha512: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.freeze
   blockLen: 128,
   outputLen: 64,
   outputBlockLen: 64,
+  shortMaxLen: 111,
   oid: /* @__PURE__ */ oidNist(0x03),
   init: (batchPos, _maxBlocks, mod) => {
     mod.segments['state.state_chunks'][batchPos].set(constants.SHA512_IV_U8);
@@ -211,6 +225,7 @@ export const sha512_256: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.fr
 export const sha1: TRet<HashDef<TYPES.SHA1>> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 20,
+  shortMaxLen: 55,
   init: (batchPos, _maxBlocks, mod) => {
     mod.segments['state.state_chunks'][batchPos].set(constants.SHA1_IV_U8);
   },
@@ -218,6 +233,7 @@ export const sha1: TRet<HashDef<TYPES.SHA1>> = /* @__PURE__ */ Object.freeze({
 export const ripemd160: TRet<HashDef<TYPES.RIPEMD160>> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 20,
+  shortMaxLen: 55,
   init: (batchPos, _maxBlocks, mod) => {
     mod.segments['state.state_chunks'][batchPos].set(constants.RIPEMD160_IV_U8);
   },
@@ -225,6 +241,7 @@ export const ripemd160: TRet<HashDef<TYPES.RIPEMD160>> = /* @__PURE__ */ Object.
 export const md5: TRet<HashDef<TYPES.MD5>> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 16,
+  shortMaxLen: 55,
   init: (batchPos, _maxBlocks, mod) => {
     mod.segments['state.state_chunks'][batchPos].set(constants.MD5_IV_U8);
   },
@@ -363,6 +380,7 @@ export const blake2s: TRet<HashDef<TYPES.BLAKE2S, Blake2Opts>> = /* @__PURE__ */
   // RFC 7693 §4: the default named surface here is BLAKE2s-256 (nn = 32);
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
   outputLen: 32,
+  shortMaxLen: 64,
   init: (batchPos, maxBlocks, mod, _, opts = EMPTY_HASH_OPTS) => {
     if (opts === EMPTY_HASH_OPTS) {
       mod.segments['state.state_chunks'][batchPos].set(B2S_IV_DEFAULT_U8);
@@ -378,6 +396,7 @@ export const blake2b: TRet<HashDef<TYPES.BLAKE2B, Blake2Opts>> = /* @__PURE__ */
   // RFC 7693 §4: the default named surface here is BLAKE2b-512 (nn = 64);
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
   outputLen: 64,
+  shortMaxLen: 128,
   suffix: 0,
   init: (batchPos, maxBlocks, mod, _, opts = EMPTY_HASH_OPTS) => {
     if (opts === EMPTY_HASH_OPTS) {
@@ -411,9 +430,19 @@ const base: TRet<HashDef<TYPES.BLAKE3, Blake3Opts>> = /* @__PURE__ */ Object.fre
   // the full 64-byte ROOT compression blocks, so outputBlockLen stays 64 while outputLen is 32.
   outputBlockLen: 64,
   outputLen: 32,
+  shortMaxLen: 64,
   chunks: /* @__PURE__ */ (() => 10 * 1024 * 16)(),
   canXOF: true,
-  init(batchPos, _maxBlocks, mod, hash, opts = {}, last = false) {
+  init(batchPos, _maxBlocks, mod, hash, opts = EMPTY_HASH_OPTS, last = false) {
+    if (opts === EMPTY_HASH_OPTS) {
+      const mode = +last;
+      mod.segments['state.flags_chunks'][batchPos][0] = mode;
+      if (!mode) {
+        mod.segments['state.iv_chunks'][batchPos].set(constants.B3_IV_U8);
+        mod.segments['state.state_chunks'][batchPos].set(constants.B3_IV_U8);
+      }
+      return;
+    }
     const { key, context, _keyContext } = opts;
     const length = Object.hasOwn(opts, 'dkLen') ? opts.dkLen : undefined;
     if (length !== undefined) anumber(length, 'opts.dkLen');
