@@ -57,7 +57,7 @@ type ArxState = StructSpec<{
 type ArxSegs = {
   state: ArxState;
 };
-type ArxScope = Pick<Scope, 'types' | 'getType' | 'flags'> & {
+type ArxScope = Pick<Scope, 'types' | 'getType' | 'flags' | 'doN'> & {
   memory: { state: { sigma: Pick<MemorySurface<ArxSegs>['state']['sigma'], 'get'> } };
 };
 
@@ -109,12 +109,13 @@ const mkVec4 = (
 ) => u32x4.replaceLane(u32x4.replaceLane(u32x4.replaceLane(u32x4.splat(a), 1, b), 2, c), 3, d);
 
 export const chachaCore = (
-  f: Pick<Scope, 'getType' | 'types' | 'flags'>,
+  f: Pick<Scope, 'getType' | 'types' | 'flags' | 'doN'>,
   lanes: number,
   X: Val<'u32', unknown>[],
   rounds: number,
   add: boolean
 ) => {
+  const doubleCount = rounds >>> 1;
   if (lanes === 1 && f.flags.nativeSIMD) {
     const { u32x4 } = f.types;
     const x = X as Val<'u32'>[];
@@ -122,11 +123,12 @@ export const chachaCore = (
     const i1 = mkVec4(u32x4, x[4], x[5], x[6], x[7]);
     const i2 = mkVec4(u32x4, x[8], x[9], x[10], x[11]);
     const i3 = mkVec4(u32x4, x[12], x[13], x[14], x[15]);
-    let r0 = i0;
-    let r1 = i1;
-    let r2 = i2;
-    let r3 = i3;
-    for (let i = 0; i < rounds; i += 2) {
+    const step = (
+      r0: Val<'u32x4'>,
+      r1: Val<'u32x4'>,
+      r2: Val<'u32x4'>,
+      r3: Val<'u32x4'>
+    ): [Val<'u32x4'>, Val<'u32x4'>, Val<'u32x4'>, Val<'u32x4'>] => {
       // Column round (all 4 quarter-rounds in parallel).
       r0 = u32x4.add(r0, r1);
       r3 = u32x4.rotl(u32x4.xor(r3, r0), 16);
@@ -153,7 +155,11 @@ export const chachaCore = (
       r1 = u32x4.shuffleLanes(r1, r1, [3, 0, 1, 2]);
       r2 = u32x4.shuffleLanes(r2, r2, [2, 3, 0, 1]);
       r3 = u32x4.shuffleLanes(r3, r3, [1, 2, 3, 0]);
-    }
+      return [r0, r1, r2, r3];
+    };
+    let [r0, r1, r2, r3] = f.doN([i0, i1, i2, i3], doubleCount, (_i, a, b, c, d) =>
+      step(a, b, c, d)
+    );
     if (add) {
       r0 = u32x4.add(r0, i0);
       r1 = u32x4.add(r1, i1);
@@ -167,8 +173,7 @@ export const chachaCore = (
     return;
   }
   const T = f.getType('u32', lanes);
-  const Y = [...X];
-  for (let i = 0; i < rounds; i += 2) {
+  const doubleRound = (Y: Val<'u32', unknown>[]) => {
     const qr = (a: number, b: number, c: number, d: number) => {
       Y[a] = T.add(Y[a], Y[b]);
       Y[d] = T.rotl(T.xor(Y[d], Y[a]), 16);
@@ -187,6 +192,14 @@ export const chachaCore = (
     qr(1, 6, 11, 12);
     qr(2, 7, 8, 13);
     qr(3, 4, 9, 14);
+    return Y;
+  };
+  let Y: Val<'u32', unknown>[];
+  if (f.flags.native64bit && doubleCount > 1) {
+    Y = f.doN([...X], doubleCount, (_i, ...cur) => doubleRound([...cur]));
+  } else {
+    Y = [...X];
+    for (let i = 0; i < doubleCount; i++) doubleRound(Y);
   }
   // This core runs ChaCha double rounds; current callers only expose even-round variants.
   // `add=false` reuses the post-round state directly for HChaCha-style derivation.
@@ -194,33 +207,16 @@ export const chachaCore = (
 };
 
 export const salsaCore = (
-  f: Pick<Scope, 'getType' | 'types' | 'flags'>,
+  f: Pick<Scope, 'getType' | 'types' | 'flags' | 'doN'>,
   lanes: number,
   X: Val<'u32', unknown>[],
   rounds: number,
-  add: boolean
+  add: boolean,
+  roll = rounds > 8
 ) => {
   const T = f.getType('u32', lanes);
-  const Y = [...X];
+  const doubleCount = rounds >>> 1;
   // 4-way stage-interleaved Salsa20 double-round exposes full 4x ILP on scalar and SIMD lanes.
-  const qr4 = (q: readonly [number, number, number, number][]) => {
-    for (let k = 0; k < 4; k++) {
-      const [a, , c, d] = q[k];
-      Y[a] = T.xor(Y[a], T.rotl(T.add(Y[d], Y[c]), 7));
-    }
-    for (let k = 0; k < 4; k++) {
-      const [a, b, , d] = q[k];
-      Y[b] = T.xor(Y[b], T.rotl(T.add(Y[a], Y[d]), 9));
-    }
-    for (let k = 0; k < 4; k++) {
-      const [a, b, c] = q[k];
-      Y[c] = T.xor(Y[c], T.rotl(T.add(Y[b], Y[a]), 13));
-    }
-    for (let k = 0; k < 4; k++) {
-      const [, b, c, d] = q[k];
-      Y[d] = T.xor(Y[d], T.rotl(T.add(Y[c], Y[b]), 18));
-    }
-  };
   const COLS: readonly [number, number, number, number][] = [
     [4, 8, 12, 0],
     [9, 13, 1, 5],
@@ -233,9 +229,35 @@ export const salsaCore = (
     [11, 8, 9, 10],
     [12, 13, 14, 15],
   ];
-  for (let i = 0; i < rounds; i += 2) {
+  const doubleRound = (Y: Val<'u32', unknown>[]) => {
+    const qr4 = (q: readonly [number, number, number, number][]) => {
+      for (let k = 0; k < 4; k++) {
+        const [a, , c, d] = q[k];
+        Y[a] = T.xor(Y[a], T.rotl(T.add(Y[d], Y[c]), 7));
+      }
+      for (let k = 0; k < 4; k++) {
+        const [a, b, , d] = q[k];
+        Y[b] = T.xor(Y[b], T.rotl(T.add(Y[a], Y[d]), 9));
+      }
+      for (let k = 0; k < 4; k++) {
+        const [a, b, c] = q[k];
+        Y[c] = T.xor(Y[c], T.rotl(T.add(Y[b], Y[a]), 13));
+      }
+      for (let k = 0; k < 4; k++) {
+        const [, b, c, d] = q[k];
+        Y[d] = T.xor(Y[d], T.rotl(T.add(Y[c], Y[b]), 18));
+      }
+    };
     qr4(COLS);
     qr4(ROWS);
+    return Y;
+  };
+  let Y: Val<'u32', unknown>[];
+  if (roll && f.flags.native64bit && doubleCount > 1) {
+    Y = f.doN([...X], doubleCount, (_i, ...cur) => doubleRound([...cur]));
+  } else {
+    Y = [...X];
+    for (let i = 0; i < doubleCount; i++) doubleRound(Y);
   }
   // This core runs Salsa double rounds; current callers only expose even-round variants.
   // `add=false` reuses the post-round state directly for HSalsa-style derivation.
@@ -830,27 +852,34 @@ export const aesBatchFn = <
     processBlock: (in4: Val<'u32'>[]) => Val<'u32'>[],
     pos: Val<'u32'>
   ) => Ctx
-) =>
-  mod.batchFn(
-    name,
-    { lanes: 1, perThread: MIN_PER_THREAD },
-    ['u32'],
-    (f, _lanes, batchPos, perBatch, blocks) => {
+) => {
+  const innerName = `_${name}` as `_${Name}`;
+  // Wrap in an internal fn so batchFn(lanes: 1) doesn't emit a dead len%1 duplicate body under SIMD.
+  return mod
+    .fn(innerName, ['u32', 'u32', 'u32'], 'void', (f, batchPos, perBatch, blocks) => {
       const { u32 } = f.types;
       const base = u32.mul(batchPos, perBatch);
       const rem = u32.sub(blocks, base);
       const iters = u32.select(u32.lt(rem, perBatch), rem, perBatch);
       const roundsVal = f.memory.state.rounds.get();
       const expKey = f.memory.state.expandedKey;
-      const ctx0 = init(f, batchPos, perBatch, blocks);
+      const ctx0 = init(f as any, batchPos, perBatch, blocks);
       aesWithBlock(f, dir, roundsVal, expKey, (processBlock) => {
         f.doN1([ctx0], iters, (i: Val<'u32'>, ctx: Ctx) => {
           const pos = u32.add(base, i);
-          return [cb(f, ctx, processBlock, pos)];
+          return [cb(f as any, ctx, processBlock, pos)];
         });
       });
-    }
-  );
+    })
+    .batchFn(
+      name,
+      { lanes: 1, perThread: MIN_PER_THREAD },
+      ['u32'],
+      (f, _lanes, batchPos, perBatch, blocks) => {
+        (f.functions as any)[innerName].call(batchPos, perBatch, blocks);
+      }
+    );
+};
 
 type AesKeyStateSpec = StructSpec<{
   key: ArraySpec<ScalarSpec<'u32'>, readonly [number]>;
@@ -1342,12 +1371,11 @@ const aesCtrBatchFn = <
   name: Name,
   ctrMode: 'be128' | 'be32' | 'le32',
   initCtr: (f: Scope<M, F>, batchPos: Val<'u32'>, perBatch: Val<'u32'>) => Val<'u32'>[]
-) =>
-  mod.batchFn(
-    name,
-    { lanes: 1, perThread: MIN_PER_THREAD },
-    ['u32'],
-    (f, _lanes, batchPos, perBatch, blocks) => {
+) => {
+  const innerName = `_${name}` as `_${Name}`;
+  // Wrap in an internal fn so batchFn(lanes: 1) doesn't emit a dead len%1 duplicate body under SIMD.
+  return mod
+    .fn(innerName, ['u32', 'u32', 'u32'], 'void', (f, batchPos, perBatch, blocks) => {
       const { u32 } = f.types;
       const base = u32.mul(batchPos, perBatch);
       const remTotal = u32.sub(blocks, base);
@@ -1363,7 +1391,7 @@ const aesCtrBatchFn = <
           return [c[0]!, c[1]!, c[2]!, incCounter(f, true).inplace([c[3]!], step)[0]!];
         return [u32.add(c[0]!, step), c[1]!, c[2]!, c[3]!];
       };
-      const ctr0 = initCtr(f, batchPos, perBatch);
+      const ctr0 = initCtr(f as any, batchPos, perBatch);
 
       const gt10 = u32.gt(roundsVal, u32.const(10));
       const gt12 = u32.gt(roundsVal, u32.const(12));
@@ -1389,60 +1417,33 @@ const aesCtrBatchFn = <
             roundFn(a[ord[0]]!, a[ord[1]]!, a[ord[2]]!, a[ord[3]]!)
           );
         });
-      const encRoundOff = (a: Val<'u32'>[], off: number): Val<'u32'>[] =>
-        LANES.map((lane) => {
-          const ord = AES_ORDERS_ENC[lane]!;
-          return u32.xor(
-            expKey[u32.add(o, u32.const(off + lane))].get(),
-            roundFn(a[ord[0]]!, a[ord[1]]!, a[ord[2]]!, a[ord[3]]!)
-          );
-        });
       const encRoundVec = (a: Val<'u32'>[], keys: Val<'u32'>[]): Val<'u32'>[] =>
         LANES.map((lane) => {
           const ord = AES_ORDERS_ENC[lane]!;
           return u32.xor(keys[lane]!, roundFn(a[ord[0]]!, a[ord[1]]!, a[ord[2]]!, a[ord[3]]!));
         });
-      const finishFromR2 = (s: Val<'u32'>[], pos: Val<'u32'>) => {
-        let cur = f.ifElse(gt10, s, (...st) => {
-          const r3 = encRoundConst(st, 12);
-          const r4 = encRoundConst(r3, 16);
-          return f.ifElse(gt12, r4, (...st2) => {
-            const r5 = encRoundConst(st2, 20);
-            return encRoundConst(r5, 24);
-          });
-        });
-        for (let off = 0; off < 28; off += 4) cur = encRoundOff(cur, off);
-        const b = buffer[pos];
-        const bv = b.get();
-        b.set(
-          LANES.map((lane) => {
-            const ord = AES_ORDERS_ENC[lane]!;
-            const ks = u32.xor(
-              expKey[u32.add(o, u32.const(28 + lane))].get(),
-              applySbox(u32, enc.sbox, cur[ord[0]]!, cur[ord[1]]!, cur[ord[2]]!, cur[ord[3]]!)
-            );
-            return u32.xor(bv[lane]!, ks);
-          })
-        );
-      };
 
-      // Short-input cutoff (<= 2 blocks / 32B): skip the 27-lookup Round 1/2 precomputation & key hoisting.
+      // Short-input cutoff (<= 2 blocks / 32B): use compact rolled AES loop to skip R1/R2 setup & avoid duplicating 14 unrolled rounds.
       f.ifElse(
         u32.le(iters, u32.const(2)),
         [],
         () => {
-          f.doN1(ctr0, iters, (i, c0, c1, c2, c3) => {
-            const x = [
-              u32.xor(c0, expKey[0].get()),
-              u32.xor(c1, expKey[1].get()),
-              u32.xor(c2, expKey[2].get()),
-              u32.xor(c3, expKey[3].get()),
-            ];
-            const r1 = encRoundConst(x, 4);
-            const r2 = encRoundConst(r1, 8);
-            finishFromR2(r2, u32.add(base, i));
-            return advanceCtr([c0, c1, c2, c3], u32.const(1));
-          });
+          aesWithBlock(
+            f,
+            'encrypt',
+            roundsVal,
+            expKey,
+            (processBlock) => {
+              f.doN1(ctr0, iters, (i, c0, c1, c2, c3) => {
+                const ks = processBlock([c0, c1, c2, c3]);
+                const b = buffer[u32.add(base, i)];
+                const bv = b.get();
+                b.set(LANES.map((lane) => u32.xor(bv[lane]!, ks[lane]!)));
+                return advanceCtr([c0, c1, c2, c3], u32.const(1));
+              });
+            },
+            false
+          );
         },
         () => {
           const k0 = expKey[0].get();
@@ -1558,8 +1559,16 @@ const aesCtrBatchFn = <
           );
         }
       );
-    }
-  );
+    })
+    .batchFn(
+      name,
+      { lanes: 1, perThread: MIN_PER_THREAD },
+      ['u32'],
+      (f, _lanes, batchPos, perBatch, blocks) => {
+        (f.functions as any)[innerName].call(batchPos, perBatch, blocks);
+      }
+    );
+};
 
 export const aesInitTables = (f: AesScope) => {
   const constants = f.memory.constants;
@@ -2471,6 +2480,25 @@ export const genAesGcmSiv = (_type: TypeName, _opts: {}) => {
         'polyval'
       );
     })
+    .fn(
+      '_aesEnc1',
+      ['u32', 'u32', 'u32', 'u32'],
+      ['u32', 'u32', 'u32', 'u32'],
+      (f, a0, a1, a2, a3) => {
+        let out!: Val<'u32'>[];
+        aesWithBlock(
+          f,
+          'encrypt',
+          f.memory.state.rounds.get(),
+          f.memory.state.expandedKey,
+          (processBlock) => {
+            out = processBlock([a0, a1, a2, a3]);
+          },
+          false
+        );
+        return out;
+      }
+    )
     .fn('encryptInit', ['u32', 'u32', 'u32'], 'void', (f, len, aadLo, aadHi) => {
       const { u32, u64, u32x4 } = f.types;
       const key = f.memory.state.key;
@@ -2481,40 +2509,30 @@ export const genAesGcmSiv = (_type: TypeName, _opts: {}) => {
       aesInitTables(f);
       aesKeyInitEnc(f, len, key, f.memory.state.tmp, f.memory.state.expandedKey, roundsState);
 
-      const roundsVal = roundsState.get();
-      const expKey = f.memory.state.expandedKey;
-
-      aesWithBlock(
-        f,
-        'encrypt',
-        roundsVal,
-        expKey,
-        (processBlock) => {
-          // RFC 8452 §4 derives the per-nonce auth key first and then the CTR key
-          // from consecutive little-endian counters, keeping only the first 8 bytes
-          // of each AES block.
-          const auth = f.memory.state.ghash.h;
-          for (let i = 0; i < KEY_LEN_MAX; i++) encKey[i].set(u32.const(0));
-          for (let i = 0; i < 2; i++) {
-            const out = processBlock([u32.const(i), nonce[0]!, nonce[1]!, nonce[2]!]);
-            auth[i * 2].set(out[0]!);
-            auth[i * 2 + 1].set(out[1]!);
-          }
-          const is16 = u32.eq(len, u32.const(16));
-          const is24 = u32.eq(len, u32.const(24));
-          const Nk = u32.select(is16, u32.const(4), u32.select(is24, u32.const(6), u32.const(8)));
-          const pairs = u32.shr(Nk, 1);
-          f.doN([], pairs, (i) => {
-            const ctr = u32.add(u32.const(2), i);
-            const out = processBlock([ctr, nonce[0]!, nonce[1]!, nonce[2]!]);
-            const base = u32.shl(i, 1);
-            encKey[base].set(out[0]!);
-            encKey[u32.add(base, u32.const(1))].set(out[1]!);
-            return [];
-          });
-        },
-        false
-      );
+      // RFC 8452 §4 derives the per-nonce auth key first and then the CTR key
+      // from consecutive little-endian counters, keeping only the first 8 bytes
+      // of each AES block.
+      const auth = f.memory.state.ghash.h;
+      for (let i = 0; i < KEY_LEN_MAX; i++) encKey[i].set(u32.const(0));
+      f.doN([], 2, (i) => {
+        const out = f.functions._aesEnc1.call(i, nonce[0]!, nonce[1]!, nonce[2]!);
+        const base = u32.shl(i, 1);
+        auth[base].set(out[0]!);
+        auth[u32.add(base, u32.const(1))].set(out[1]!);
+        return [];
+      });
+      const is16 = u32.eq(len, u32.const(16));
+      const is24 = u32.eq(len, u32.const(24));
+      const Nk = u32.select(is16, u32.const(4), u32.select(is24, u32.const(6), u32.const(8)));
+      const pairs = u32.shr(Nk, 1);
+      f.doN([], pairs, (i) => {
+        const ctr = u32.add(u32.const(2), i);
+        const out = f.functions._aesEnc1.call(ctr, nonce[0]!, nonce[1]!, nonce[2]!);
+        const base = u32.shl(i, 1);
+        encKey[base].set(out[0]!);
+        encKey[u32.add(base, u32.const(1))].set(out[1]!);
+        return [];
+      });
 
       f.memory.state.aadLen.set(u64.fromN('u32', [aadLo, aadHi]));
       f.memory.state.dataLen.set(u64.const(0));
@@ -2579,18 +2597,7 @@ export const genAesGcmSiv = (_type: TypeName, _opts: {}) => {
       const t2 = u32.xor(u32x4.extractLane(yOut, 2), nonce[2]!);
       const t3 = u32.and(u32x4.extractLane(yOut, 3), u32.const(0x7fffffff));
 
-      const roundsVal = f.memory.state.rounds.get();
-      const expKey = f.memory.state.expandedKey;
-      aesWithBlock(
-        f,
-        'encrypt',
-        roundsVal,
-        expKey,
-        (processBlock) => {
-          tag32.set(processBlock([t0, t1, t2, t3]));
-        },
-        false
-      );
+      tag32.set(f.functions._aesEnc1.call(t0, t1, t2, t3));
 
       f.memory.state.ghash.y.set(u32x4.const(0));
     })
@@ -2685,30 +2692,45 @@ export const genAesSiv = (_type: TypeName, _opts: {}) => {
       f.memory.state.as8('u8').zero();
       f.memory.buffer.as8().range(0, maxWritten).fill(0);
     })
-    .fn('encryptInit', ['u32'], 'void', (f, len) => {
-      cmacSubkeysInit(f, len, {
-        key: f.memory.state.key1,
-        tmp: f.memory.state.tmp,
-        expandedKey: f.memory.state.expandedKeyCmac,
-        rounds: f.memory.state.rounds,
-        k1: f.memory.state.k1,
-        k2: f.memory.state.k2,
-        iv: f.memory.state.iv,
-      });
-      {
-        const roundsVal = f.memory.state.rounds.get();
-        const expKey = f.memory.state.expandedKeyCmac;
+    .fn(
+      '_aesCmacEnc',
+      ['u32', 'u32', 'u32', 'u32'],
+      ['u32', 'u32', 'u32', 'u32'],
+      (f, a0, a1, a2, a3) => {
+        let out!: Val<'u32'>[];
         aesWithBlock(
           f,
           'encrypt',
-          roundsVal,
-          expKey,
+          f.memory.state.rounds.get(),
+          f.memory.state.expandedKeyCmac,
           (processBlock) => {
-            f.memory.state.d.set(processBlock(f.memory.state.k1.get()));
+            out = processBlock([a0, a1, a2, a3]);
           },
-          false
+          true
         );
+        return out;
       }
+    )
+    .fn('encryptInit', ['u32'], 'void', (f, len) => {
+      const { u32 } = f.types;
+      aesInitTables(f);
+      aesKeyInitEnc(
+        f,
+        len,
+        f.memory.state.key1,
+        f.memory.state.tmp,
+        f.memory.state.expandedKeyCmac,
+        f.memory.state.rounds
+      );
+      f.memory.state.k1.set(
+        f.functions._aesCmacEnc.call(u32.const(0), u32.const(0), u32.const(0), u32.const(0))
+      );
+      cmacDbl(f, f.memory.state.k1);
+      f.memory.state.k2.set(f.memory.state.k1.get());
+      cmacDbl(f, f.memory.state.k2);
+      f.memory.state.iv.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
+      const k1v = f.memory.state.k1.get();
+      f.memory.state.d.set(f.functions._aesCmacEnc.call(k1v[0]!, k1v[1]!, k1v[2]!, k1v[3]!));
 
       aesKeyInitEnc(
         f,
@@ -2727,45 +2749,38 @@ export const genAesSiv = (_type: TypeName, _opts: {}) => {
       const k1 = f.memory.state.k1;
       const k2 = f.memory.state.k2;
       const buffer = f.memory.buffer;
-      const roundsVal = f.memory.state.rounds.get();
-      const expKey = f.memory.state.expandedKeyCmac;
-      aesWithBlock(f, 'encrypt', roundsVal, expKey, (processBlock) => {
-        sivBlocks(f, blocks, isLast, left, (kind, a0, a1, a2, hasLast) => {
-          if (kind === 'pad') {
-            const buffer8 = f.memory.buffer.as8('u8');
-            buffer8[a0].set(u32.castTo('u8', u32.const(0x80)));
-            buffer8.range(u32.add(a0, u32.const(1)), u32.add(a0, a2)).fill(0);
-            return;
-          }
-          const bcount = a0;
-          const lastIdx = a1;
-          const l = a2;
-          f.doN([], bcount, (chunkPos) => {
-            const isFinal = u32.and(hasLast, u32.eq(chunkPos, lastIdx));
-            const useK2 = u32.and(isFinal, u32.ne(l, u32.const(0)));
-            const useK = isFinal;
-            const b = buffer[chunkPos];
-            const bv = b.get();
-            const iv = f.memory.state.iv.get();
-            f.memory.state.iv.set(
-              processBlock(cmacXor(u32, bv, iv, k1.get(), k2.get(), useK, useK2))
-            );
-            return [];
-          });
-          f.ifElse(isLast, [], () => {
-            const d = f.memory.state.d;
-            const d8 = d.as8('u8');
-            const ivb = f.memory.state.iv.as8('u8');
-            cmacDbl(f, d);
-            const dv = d8.get();
-            const ivv = ivb.get();
-            d8.set(
-              dv.map((v, i) =>
-                u32.castTo('u8', u32.xor(u32.fromN('u8', v), u32.fromN('u8', ivv[i])))
-              )
-            );
-            f.memory.state.iv.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
-          });
+      sivBlocks(f, blocks, isLast, left, (kind, a0, a1, a2, hasLast) => {
+        if (kind === 'pad') {
+          const buffer8 = f.memory.buffer.as8('u8');
+          buffer8[a0].set(u32.castTo('u8', u32.const(0x80)));
+          buffer8.range(u32.add(a0, u32.const(1)), u32.add(a0, a2)).fill(0);
+          return;
+        }
+        const bcount = a0;
+        const lastIdx = a1;
+        const l = a2;
+        f.doN([], bcount, (chunkPos) => {
+          const isFinal = u32.and(hasLast, u32.eq(chunkPos, lastIdx));
+          const useK2 = u32.and(isFinal, u32.ne(l, u32.const(0)));
+          const useK = isFinal;
+          const b = buffer[chunkPos];
+          const bv = b.get();
+          const iv = f.memory.state.iv.get();
+          const inp = cmacXor(u32, bv, iv, k1.get(), k2.get(), useK, useK2);
+          f.memory.state.iv.set(f.functions._aesCmacEnc.call(inp[0]!, inp[1]!, inp[2]!, inp[3]!));
+          return [];
+        });
+        f.ifElse(isLast, [], () => {
+          const d = f.memory.state.d;
+          const d8 = d.as8('u8');
+          const ivb = f.memory.state.iv.as8('u8');
+          cmacDbl(f, d);
+          const dv = d8.get();
+          const ivv = ivb.get();
+          d8.set(
+            dv.map((v, i) => u32.castTo('u8', u32.xor(u32.fromN('u8', v), u32.fromN('u8', ivv[i]))))
+          );
+          f.memory.state.iv.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
         });
       });
     })
@@ -2774,68 +2789,63 @@ export const genAesSiv = (_type: TypeName, _opts: {}) => {
       const k1 = f.memory.state.k1;
       const k2 = f.memory.state.k2;
       const buffer = f.memory.buffer;
-      const roundsVal = f.memory.state.rounds.get();
-      const expKey = f.memory.state.expandedKeyCmac;
-      aesWithBlock(f, 'encrypt', roundsVal, expKey, (processBlock) => {
-        sivBlocks(f, blocks, isLast, left, (kind, a0, a1, a2, hasLast) => {
-          if (kind === 'pad') {
-            const start = a0;
-            const lastIdx = a1;
-            const l = a2;
-            const blockStart = u32.mul(lastIdx, u32.const(AES_BLOCK_LEN));
-            const lastStart = u32.sub(start, u32.const(16));
-            const d = f.memory.state.d;
-            const d8 = d.as8('u8');
-            const tmp = f.memory.state.tmp;
-            const tmp8 = tmp.as8('u8');
-            const buffer8 = f.memory.buffer.as8('u8');
-            const isMulti = u32.ne(u32.add(lastIdx, u32.const(1)), u32.const(1));
-            f.ifElse(isMulti, [], () => {
-              for (let i = 0; i < 16; i++) {
-                const cur = u32.fromN('u8', buffer8[u32.add(lastStart, u32.const(i))].get());
-                const dv = u32.fromN('u8', d8[u32.const(i)].get());
-                buffer8[u32.add(lastStart, u32.const(i))].set(u32.castTo('u8', u32.xor(cur, dv)));
-              }
-            });
-            buffer8[start].set(u32.castTo('u8', u32.const(0x80)));
-            buffer8.range(u32.add(start, u32.const(1)), u32.add(start, l)).fill(0);
-            f.ifElse(u32.eq(isMulti, u32.const(0)), [], () => {
-              tmp8.range(0, 16).set(d8.get());
-              cmacDbl(f, tmp);
-              for (let i = 0; i < 16; i++) {
-                const cur = u32.fromN('u8', buffer8[u32.add(blockStart, u32.const(i))].get());
-                const tv = u32.fromN('u8', tmp8[u32.const(i)].get());
-                buffer8[u32.add(blockStart, u32.const(i))].set(u32.castTo('u8', u32.xor(cur, tv)));
-              }
-            });
-            return;
-          }
-          const bcount = a0;
+      sivBlocks(f, blocks, isLast, left, (kind, a0, a1, a2, hasLast) => {
+        if (kind === 'pad') {
+          const start = a0;
           const lastIdx = a1;
           const l = a2;
-          f.ifElse(u32.and(isLast, u32.eq(l, u32.const(0))), [], () => {
-            const dv = f.memory.state.d.get();
-            const b = buffer[lastIdx];
-            const bv = b.get();
-            b.set(bv.map((v, i) => u32.xor(v, dv[i])));
+          const blockStart = u32.mul(lastIdx, u32.const(AES_BLOCK_LEN));
+          const lastStart = u32.sub(start, u32.const(16));
+          const d = f.memory.state.d;
+          const d8 = d.as8('u8');
+          const tmp = f.memory.state.tmp;
+          const tmp8 = tmp.as8('u8');
+          const buffer8 = f.memory.buffer.as8('u8');
+          const isMulti = u32.ne(u32.add(lastIdx, u32.const(1)), u32.const(1));
+          f.ifElse(isMulti, [], () => {
+            for (let i = 0; i < 16; i++) {
+              const cur = u32.fromN('u8', buffer8[u32.add(lastStart, u32.const(i))].get());
+              const dv = u32.fromN('u8', d8[u32.const(i)].get());
+              buffer8[u32.add(lastStart, u32.const(i))].set(u32.castTo('u8', u32.xor(cur, dv)));
+            }
           });
-          f.doN([], bcount, (chunkPos) => {
-            const isFinal = u32.and(hasLast, u32.eq(chunkPos, lastIdx));
-            const useK2 = u32.and(
-              isFinal,
-              u32.and(u32.ne(l, u32.const(0)), u32.ne(bcount, u32.const(1)))
-            );
-            const useK = isFinal;
-            const b = buffer[chunkPos];
-            const bv = b.get();
-            const iv = f.memory.state.iv.get();
-            f.memory.state.iv.set(
-              processBlock(cmacXor(u32, bv, iv, k1.get(), k2.get(), useK, useK2))
-            );
-            return [];
+          buffer8[start].set(u32.castTo('u8', u32.const(0x80)));
+          buffer8.range(u32.add(start, u32.const(1)), u32.add(start, l)).fill(0);
+          f.ifElse(u32.eq(isMulti, u32.const(0)), [], () => {
+            tmp8.range(0, 16).set(d8.get());
+            cmacDbl(f, tmp);
+            for (let i = 0; i < 16; i++) {
+              const cur = u32.fromN('u8', buffer8[u32.add(blockStart, u32.const(i))].get());
+              const tv = u32.fromN('u8', tmp8[u32.const(i)].get());
+              buffer8[u32.add(blockStart, u32.const(i))].set(u32.castTo('u8', u32.xor(cur, tv)));
+            }
           });
-          f.memory.state.tag.set(f.memory.state.iv.get());
+          return;
+        }
+        const bcount = a0;
+        const lastIdx = a1;
+        const l = a2;
+        f.ifElse(u32.and(isLast, u32.eq(l, u32.const(0))), [], () => {
+          const dv = f.memory.state.d.get();
+          const b = buffer[lastIdx];
+          const bv = b.get();
+          b.set(bv.map((v, i) => u32.xor(v, dv[i])));
         });
+        f.doN([], bcount, (chunkPos) => {
+          const isFinal = u32.and(hasLast, u32.eq(chunkPos, lastIdx));
+          const useK2 = u32.and(
+            isFinal,
+            u32.and(u32.ne(l, u32.const(0)), u32.ne(bcount, u32.const(1)))
+          );
+          const useK = isFinal;
+          const b = buffer[chunkPos];
+          const bv = b.get();
+          const iv = f.memory.state.iv.get();
+          const inp = cmacXor(u32, bv, iv, k1.get(), k2.get(), useK, useK2);
+          f.memory.state.iv.set(f.functions._aesCmacEnc.call(inp[0]!, inp[1]!, inp[2]!, inp[3]!));
+          return [];
+        });
+        f.memory.state.tag.set(f.memory.state.iv.get());
       });
     })
     .use((mod) =>

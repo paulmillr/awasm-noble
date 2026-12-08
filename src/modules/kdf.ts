@@ -24,13 +24,19 @@ export function genScrypt(_type: TypeName, _opts = {}) {
   type Word = Val<'u32', unknown>;
   type State = Word[] & { __state__?: never };
   const salsa20_8 = (
-    f: Pick<Scope, 'getType' | 'types' | 'flags'>,
+    f: Pick<Scope, 'getType' | 'types' | 'flags' | 'doN'>,
     lanes: number,
     X: State
   ): void => salsaCore(f, lanes, X as Word[], 8, true);
+  const u32x16 = Array(16).fill('u32') as readonly 'u32'[];
   return new Module('scrypt')
     .mem('xorInput', array('u32', {}, SCRYPT_BATCH, 16))
     .mem('output', array('u32', {}, 2 * SCRYPT_BATCH, 16)) // at least two blocks (state + current)
+    .fn('_salsa20_8', u32x16, u32x16, (f, ...X) => {
+      const S = [...X] as Word[];
+      if (f.flags.native64bit) salsa20_8(f, 1, S as State);
+      return S;
+    })
     .batchFn(
       'blockMix',
       { lanes: 4, perThread: 1024 },
@@ -38,15 +44,20 @@ export function genScrypt(_type: TypeName, _opts = {}) {
       (f, lanes, batchPos, _perBatch, blocks, r, p, needXor) => {
         const { u32 } = f.types;
         const T = f.getType('u32', lanes);
-        const lastChunkIndex = u32.sub(u32.mul(r, u32.const(2)), u32.const(1));
         const perBlock = u32.mul(r, u32.const(2)); // 2 items per block
+        const lastChunkIndex = u32.sub(perBlock, u32.const(1));
         const perBlockBytes = u32.mul(r, u32.const(128)); // 128 bytes per block
 
         const mem = f.memory.output.reshape(u32.add(blocks, u32.const(1)), p, perBlock, 16);
         const xorInput = f.memory.xorInput.reshape(p, perBlock, 16);
+        const runSalsa1 = (X: Word[]): Word[] => {
+          if (f.flags.native64bit) return f.functions._salsa20_8.call(...(X as any)) as Word[];
+          salsa20_8(f, 1, X as State);
+          return X;
+        };
 
         // Phase 2 single-block fast path (lanes=1, needXor=1, blocks=1): fuse xorInput directly
-        // into chunk reads and use 4-way interleaved scalar Salsa20/8 (1-cycle rol, zero shuffles).
+        // into chunk reads and share one unrolled scalar _salsa20_8 across even/odd chunks.
         if (lanes === 1) {
           f.ifElse(
             u32.and(needXor, u32.eq(blocks, u32.const(1))),
@@ -65,20 +76,19 @@ export function genScrypt(_type: TypeName, _opts = {}) {
               (
                 f.doN as (
                   state: readonly Word[],
-                  cnt: typeof r,
-                  body: (cnt: typeof r, ...s: Word[]) => Word[]
+                  cnt: typeof perBlock,
+                  body: (cnt: typeof perBlock, ...s: Word[]) => Word[]
                 ) => Word[]
-              )(loadXor(lastChunkIndex), r, (i: typeof r, ...X: Word[]) => {
-                const idx = u32.shl(i, 1);
-                let inp = loadXor(idx);
+              )(loadXor(lastChunkIndex), perBlock, (j: typeof perBlock, ...X: Word[]) => {
+                const inp = loadXor(j);
                 for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]);
-                salsa20_8(f, lanes, X as State);
-                out[i].set(X);
-                inp = loadXor(u32.add(idx, u32.const(1)));
-                for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]);
-                salsa20_8(f, lanes, X as State);
-                out[u32.add(r, i)].set(X);
-                return X;
+                const Y = runSalsa1(X);
+                const outIdx = u32.add(
+                  u32.shr(j, 1),
+                  u32.select(u32.and(j, u32.const(1)), r, u32.const(0))
+                );
+                out[outIdx].set(Y);
+                return Y;
               });
               mem[0][batchPos].as8().copyFrom(mem[1][batchPos].as8(), perBlockBytes);
             },
@@ -96,21 +106,24 @@ export function genScrypt(_type: TypeName, _opts = {}) {
                 (
                   f.doN as (
                     state: readonly Word[],
-                    cnt: typeof r,
-                    body: (cnt: typeof r, ...s: Word[]) => Word[]
+                    cnt: typeof perBlock,
+                    body: (cnt: typeof perBlock, ...s: Word[]) => Word[]
                   ) => Word[]
-                )(input[lastChunkIndex].get() as Word[], r, (i: typeof r, ...X: Word[]) => {
-                  const idx = u32.shl(i, 1);
-                  let inp = input[idx].get() as Word[];
-                  for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]);
-                  salsa20_8(f, lanes, X as State);
-                  out[i].set(X);
-                  inp = input[u32.add(idx, u32.const(1))].get() as Word[];
-                  for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]);
-                  salsa20_8(f, lanes, X as State);
-                  out[u32.add(r, i)].set(X);
-                  return X;
-                });
+                )(
+                  input[lastChunkIndex].get() as Word[],
+                  perBlock,
+                  (j: typeof perBlock, ...X: Word[]) => {
+                    const inp = input[j].get() as Word[];
+                    for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]);
+                    const Y = runSalsa1(X);
+                    const outIdx = u32.add(
+                      u32.shr(j, 1),
+                      u32.select(u32.and(j, u32.const(1)), r, u32.const(0))
+                    );
+                    out[outIdx].set(Y);
+                    return Y;
+                  }
+                );
               });
               mem[0][batchPos].as8().copyFrom(mem[blocks][batchPos].as8(), perBlockBytes);
             }
@@ -121,7 +134,7 @@ export function genScrypt(_type: TypeName, _opts = {}) {
         // RFC 7914 §5 step 3: phase 2 applies BlockMix to X xor V[j], not to X directly.
         f.ifElse(needXor, [], () => {
           for (let l = 0; l < lanes; l++) {
-            f.doN([], u32.mul(r, u32.const(2)), (i) => {
+            f.doN([], perBlock, (i) => {
               const curBatchPos = u32.add(batchPos, u32.const(l));
               const av = mem[0][curBatchPos][i].as('u32x4');
               const bv = xorInput[curBatchPos][i].as('u32x4');
@@ -136,24 +149,28 @@ export function genScrypt(_type: TypeName, _opts = {}) {
           (
             f.doN as (
               state: readonly Word[],
-              cnt: typeof r,
-              body: (cnt: typeof r, ...s: Word[]) => Word[]
+              cnt: typeof perBlock,
+              body: (cnt: typeof perBlock, ...s: Word[]) => Word[]
             ) => Word[]
-          )(input[lastChunkIndex].get() as Word[], r, (i: typeof r, ...X: Word[]) => {
-            const idx = u32.mul(i, u32.const(2));
-            let inp = input[idx].get();
-            for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]); // X = X ^ Input[2*i]
-            salsa20_8(f, lanes, X as State);
-            out[i].set(X);
-            inp = input[u32.add(idx, u32.const(1))].get();
-            for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]); // X = X ^ Input[2*i+1]
-            salsa20_8(f, lanes, X as State);
-            out[u32.add(r, i)].set(X); // Write to Output[r + i] (The "Tail")
-            return X;
+          )(input[lastChunkIndex].get() as Word[], perBlock, (j: typeof perBlock, ...X: Word[]) => {
+            const inp = input[j].get();
+            for (let k = 0; k < 16; k++) X[k] = T.xor(X[k], inp[k]);
+            // Roll 4 double-rounds in SIMD path (4x smaller than compile-time unroll).
+            const init = [...X];
+            const Y = f.doN(X, 4, (_r, ...s) => {
+              const cur = [...s];
+              salsaCore(f, lanes, cur as Word[], 2, false);
+              return cur;
+            });
+            for (let k = 0; k < 16; k++) Y[k] = T.add(Y[k], init[k]);
+            const outIdx = u32.add(
+              u32.shr(j, 1),
+              u32.select(u32.and(j, u32.const(1)), r, u32.const(0))
+            );
+            out[outIdx].set(Y);
+            return Y;
           });
         });
-        // NOTE: blocks instead blocks-1, because starting block is not included in blocks
-        //mem[0].as8().copyFrom(mem[u32.sub(blocks, u32.const(0))].as8(), u32.mul(perBlockBytes, p));
         mem[0]
           .lanes(lanes)
           [batchPos].as8()
@@ -265,21 +282,15 @@ export function genArgon2(_type: TypeName, _opts: {}) {
             const output = INPUT_BLOCKS[batchPos][outPos].as('u64x2');
             const rows = REF_BLOCKS[3][batchPos].as('u64x2');
             const isLocal = u32.ne(outPos, refPos);
-            // Hoist isLocal and needXor out of the 8x8 inner loops (2 branches/block vs 72).
-            const rowPass = (useLocal: boolean, doXor: boolean) => {
+            // Hoist isLocal and needXor out of the 64-vec XOR/init pass, then share ONE P2 body
+            // across both row (rc=0) and column (rc=1) passes (5x fewer P2 copies).
+            const initRows = (useLocal: boolean, doXor: boolean) => {
               const refSrc = useLocal ? localRef : externalRef;
-              f.doN([], 8, (c) => {
-                const offset = u32.shl(c, 3);
-                const state = Array.from({ length: 8 }, (_, j) => {
-                  const pos = u32.add(offset, u32.const(j));
-                  return V.xor(prev[pos].get(), refSrc[pos].get());
-                });
-                if (doXor) {
-                  state.forEach((value, j) => output[u32.add(offset, u32.const(j))].mut.xor(value));
-                } else {
-                  state.forEach((value, j) => output[u32.add(offset, u32.const(j))].set(value));
-                }
-                P2(state).forEach((value, j) => rows[u32.add(offset, u32.const(j))].set(value));
+              f.doN([], 64, (pos) => {
+                const v = V.xor(prev[pos].get(), refSrc[pos].get());
+                rows[pos].set(v);
+                if (doXor) output[pos].mut.xor(v);
+                else output[pos].set(v);
               });
             };
             f.ifElse(
@@ -289,22 +300,35 @@ export function genArgon2(_type: TypeName, _opts: {}) {
                 f.ifElse(
                   needXor,
                   [],
-                  () => rowPass(true, true),
-                  () => rowPass(true, false)
+                  () => initRows(true, true),
+                  () => initRows(true, false)
                 ),
               () =>
                 f.ifElse(
                   needXor,
                   [],
-                  () => rowPass(false, true),
-                  () => rowPass(false, false)
+                  () => initRows(false, true),
+                  () => initRows(false, false)
                 )
             );
-            f.doN([], 8, (c) => {
-              const state = P2(
-                Array.from({ length: 8 }, (_, j) => rows[u32.add(c, u32.const(j * 8))].get())
-              );
-              state.forEach((value, j) => output[u32.add(c, u32.const(j * 8))].mut.xor(value));
+            f.doN([], 2, (rc) => {
+              const isRow = u32.eqz(rc);
+              f.doN([], 8, (c) => {
+                const base = u32.select(isRow, u32.shl(c, 3), c);
+                const step = u32.select(isRow, u32.const(1), u32.const(8));
+                const state = P2(
+                  Array.from({ length: 8 }, (_, j) =>
+                    rows[j === 0 ? base : u32.add(base, u32.mul(u32.const(j), step))].get()
+                  )
+                );
+                f.ifElse(
+                  isRow,
+                  [],
+                  () => state.forEach((value, j) => rows[u32.add(base, u32.const(j))].set(value)),
+                  () =>
+                    state.forEach((value, j) => output[u32.add(c, u32.const(j * 8))].mut.xor(value))
+                );
+              });
             });
           });
           return;

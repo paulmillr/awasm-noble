@@ -332,10 +332,18 @@ const ghashBatchState = /* @__PURE__ */ struct({
   ghash: /* @__PURE__ */ ghashState(),
   table: /* @__PURE__ */ array('u32x4', {}, GHASH_QM8_ENTRIES),
 });
-const ghashMod = (name: string) =>
+const ghashMod = (name: string, mode: 'ghash' | 'polyval') =>
   new Module(name)
     .batchMem('state', ghashBatchState)
     .mem('buffer', array('u32', {}, CHUNKS, 4))
+    .fn('_ghashOne', ['u32', 'u32', 'u32', 'u32'], 'void', (f, pos, b, max, pad) => {
+      const { u32 } = f.types;
+      const run = u32.sub(b, pad);
+      const buffer = f.memory.buffer.reshape(pos, max, 4)[pos].as('u32x4').reshape(max);
+      const st = f.memory.state[pos];
+      const table = st.table.reshape(GHASH_QM8_ENTRIES);
+      ghashBlocks2Tier(f, run, buffer, st.ghash.y, st.ghash.h, table, st.ghash.mode, mode, true);
+    })
     .fn(
       'reset',
       ['u32', 'u32', 'u32', 'u32', 'u32'],
@@ -370,6 +378,21 @@ const ghashMod = (name: string) =>
         // Empty input reports a dummy pad block so the block processor absorbs nothing.
         return u32.select(u32.eq(take, u32.const(0)), u32.const(1), u32.const(0));
       }
+    )
+    .fn('macInit', ['u32'], 'void', (f, batchPos) => ghashInitBatch(f, batchPos))
+    .batchFn(
+      'processBlocks',
+      { lanes: 1, perThread: MIN_PER_THREAD },
+      ['u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, _l, p, b, m, _bl, _il, _lf, pad) => {
+        f.functions._ghashOne.call(p, b, m, pad);
+      }
+    )
+    .batchFn(
+      'processOutBlocks',
+      { lanes: 1, perThread: MIN_PER_THREAD },
+      ['u32', 'u32', 'u32'],
+      (f, l, p, b, m) => ghashOutBlocks(f, l, p, b, m, mode)
     );
 const ghashOutBlocks = (
   f: Pick<Scope, 'types' | 'doN' | 'getTypeGeneric'> & {
@@ -393,32 +416,6 @@ const ghashOutBlocks = (
     return (f.doN([], b, (chunkPos: Val<'u32'>) => (buffer[chunkPos].set(out), [])), []);
   });
 };
-const ghashProcessBlocks = (
-  f: Pick<Scope, 'types' | 'flags' | 'doN' | 'doN1' | 'ifElse' | 'getTypeGeneric'> & {
-    memory: {
-      state: Pick<MemorySurface<GhashBatchSegs>['state'], symbol>;
-      buffer: MemorySurface<BufSegs>['buffer'];
-    };
-  },
-  lanes: number,
-  pos: Val<'u32'>,
-  b: Val<'u32'>,
-  max: Val<'u32'>,
-  pad: Val<'u32'>,
-  mode: 'ghash' | 'polyval'
-) => {
-  const { u32 } = f.types;
-  // Raw GHASH/POLYVAL uses pad=1 only for an empty final tail; skip that dummy block.
-  const run = u32.sub(b, pad);
-  f.doN([], u32.const(lanes), (i: Val<'u32'>) => {
-    const p = u32.add(pos, i);
-    const buffer = f.memory.buffer.reshape(p, max, 4)[p].as('u32x4').reshape(max);
-    const st = f.memory.state[p];
-    const table = st.table.reshape(GHASH_QM8_ENTRIES);
-    ghashBlocks2Tier(f, run, buffer, st.ghash.y, st.ghash.h, table, st.ghash.mode, mode, true);
-    return [];
-  });
-};
 const ghashInitBatch = (
   f: Pick<Scope, 'types' | 'ifElse'> & {
     memory: { state: Pick<MemorySurface<GhashBatchSegs>['state'], symbol> };
@@ -432,36 +429,9 @@ const ghashInitBatch = (
   st.ghash.y.set(u32x4.const(0));
   st.state.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
 };
-export const genGhash = (type: TypeName, _opts: {}) =>
-  ghashMod('ghash')
-    .fn('macInit', ['u32'], 'void', (f, batchPos) => ghashInitBatch(f, batchPos))
-    .batchFn(
-      'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, l, p, b, m, _bl, _il, _lf, pad) => ghashProcessBlocks(f, l, p, b, m, pad, 'ghash')
-    )
-    .batchFn(
-      'processOutBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32'],
-      (f, l, p, b, m) => ghashOutBlocks(f, l, p, b, m, 'ghash')
-    );
-export const genPolyval = (type: TypeName, { reverse: _reverse }: { reverse: true }) =>
-  ghashMod('polyval')
-    .fn('macInit', ['u32'], 'void', (f, batchPos) => ghashInitBatch(f, batchPos))
-    .batchFn(
-      'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, l, p, b, m, _bl, _il, _lf, pad) => ghashProcessBlocks(f, l, p, b, m, pad, 'polyval')
-    )
-    .batchFn(
-      'processOutBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32'],
-      (f, l, p, b, m) => ghashOutBlocks(f, l, p, b, m, 'polyval')
-    );
+export const genGhash = (_type: TypeName, _opts: {}) => ghashMod('ghash', 'ghash');
+export const genPolyval = (_type: TypeName, { reverse: _reverse }: { reverse: true }) =>
+  ghashMod('polyval', 'polyval');
 type U64View = ArrayLike<{ get: () => Val<'u64'>; set: (v: Val<'u64'>) => void }> & {
   as: (type: 'u32') => ArrayLike<{ get: () => Val<'u32'>; set: (v: Val<'u32'>) => void }>;
 };
