@@ -3,7 +3,7 @@
  * Doesn't contain WASM-specific/JS-specific code.
  * @module
  */
-import type { HashInstance } from './hashes-abstract.ts';
+import { getPbkdf2Fast, type HashInstance } from './hashes-abstract.ts';
 import { hmac } from './hmac.ts';
 import type { ARGON2, SCRYPT } from './targets/types.ts';
 import {
@@ -699,7 +699,10 @@ export function pbkdf2(hash: TArg<HashInstance<any>>): TRet<KDF<Pbkdf2Opts>> {
       // errors instead of the PBKDF2 contract error.
       if (dkLen > (2 ** 32 - 1) * hash.outputLen) throw new Error('derived key too long');
       const blocks = Math.ceil(dkLen / hash.outputLen);
-      const progress = setup({ total: (c - 1) * blocks });
+      const total = (c - 1) * blocks;
+      const progress = setup({ total });
+      const isAsync = !!(setup as AsyncSetup & { isAsync?: boolean }).isAsync;
+      const hasProgress = opts.onProgress !== undefined;
       // DK = PBKDF2(PRF, Password, Salt, c, dkLen);
       const DK = new Uint8Array(dkLen);
       // U1 = PRF(Password, Salt + INT_32_BE(i))
@@ -709,29 +712,62 @@ export function pbkdf2(hash: TArg<HashInstance<any>>): TRet<KDF<Pbkdf2Opts>> {
       const arr = new Uint8Array(4);
       const view = createView(arr);
       const u = new Uint8Array(hash.outputLen);
-      // DK = T1 + T2 + ⋯ + Tdklen/hlen
-      for (let ti = 1, pos = 0; pos < dkLen; ti++, pos += hash.outputLen) {
-        // Ti = F(Password, Salt, c, i)
-        // The last Ti view can be shorter than hLen, which applies
-        // RFC 8018 §5.2 step 4's T_l<0..r-1> truncation without extra copies.
-        const Ti = DK.subarray(pos, pos + hash.outputLen);
-        view.setInt32(0, ti, false);
-        // F(Password, Salt, c, i) = U1 ^ U2 ^ ⋯ ^ Uc
-        // U1 = PRF(Password, Salt + INT_32_BE(i))
-        (prfW = PRFSalt._cloneInto(prfW)).update(arr).digestInto(u);
-        Ti.set(u.subarray(0, Ti.length));
-        for (let ui = 1; ui < c; ui++) {
-          // Uc = PRF(Password, Uc−1)
-          PRF._cloneInto(prfW).update(u).digestInto(u);
-          for (let i = 0; i < Ti.length; i++) Ti[i] ^= u[i];
-          if (progress()) yield;
+      const fastChunk = c > 1 ? getPbkdf2Fast(hash as object) : undefined;
+      let iExport: any;
+      let oExport: any;
+      let tBuf: Uint8Array | undefined;
+      try {
+        let iState: Uint8Array | undefined;
+        let oState: Uint8Array | undefined;
+        if (fastChunk) {
+          iExport = (PRF as any).iHash.exportState();
+          oExport = (PRF as any).oHash.exportState();
+          iState = iExport as Uint8Array;
+          oState = oExport as Uint8Array;
+          tBuf = new Uint8Array(hash.outputLen);
         }
+        const callbackPer = hasProgress ? Math.max(Math.floor(total / 10000), 1) : 0;
+        const maxStep = hasProgress ? callbackPer : isAsync ? 4096 : c - 1;
+        // DK = T1 + T2 + ⋯ + Tdklen/hlen
+        for (let ti = 1, pos = 0; pos < dkLen; ti++, pos += hash.outputLen) {
+          // Ti = F(Password, Salt, c, i)
+          // The last Ti view can be shorter than hLen, which applies
+          // RFC 8018 §5.2 step 4's T_l<0..r-1> truncation without extra copies.
+          const Ti = DK.subarray(pos, pos + hash.outputLen);
+          view.setInt32(0, ti, false);
+          // F(Password, Salt, c, i) = U1 ^ U2 ^ ⋯ ^ Uc
+          // U1 = PRF(Password, Salt + INT_32_BE(i))
+          (prfW = PRFSalt._cloneInto(prfW)).update(arr).digestInto(u);
+          if (fastChunk && iState && oState && tBuf) {
+            tBuf.set(u);
+            let rem = c - 1;
+            while (rem > 0) {
+              const step = rem < maxStep ? rem : maxStep;
+              fastChunk(iState, oState, u, tBuf, step);
+              rem -= step;
+              if (progress(step)) yield;
+            }
+            Ti.set(tBuf.subarray(0, Ti.length));
+          } else {
+            Ti.set(u.subarray(0, Ti.length));
+            for (let ui = 1; ui < c; ui++) {
+              // Uc = PRF(Password, Uc−1)
+              PRF._cloneInto(prfW).update(u).digestInto(u);
+              for (let i = 0; i < Ti.length; i++) Ti[i] ^= u[i];
+              if (progress()) yield;
+            }
+          }
+        }
+        return DK;
+      } finally {
+        if (iExport) hash.cleanState(iExport);
+        if (oExport) hash.cleanState(oExport);
+        if (tBuf) clean(tBuf);
+        PRF.destroy();
+        PRFSalt.destroy();
+        if (prfW) prfW.destroy();
+        clean(u);
       }
-      PRF.destroy();
-      PRFSalt.destroy();
-      if (prfW) prfW.destroy();
-      clean(u);
-      return DK;
     }
   ) satisfies KDF<Pbkdf2Opts>;
 }
@@ -869,15 +905,29 @@ export function mkScrypt(
           mod.blockMix(0, takeP, r, 1, r, takeP, 0);
           copyFast32(i32, 0, o32, 0, parBlockSize);
           if (progress(takeP)) yield;
-          for (let i = 0; i < N; i++) {
-            for (let k = 0; k < takeP; k++) {
-              const laneOffset = k * blockSize32;
-              const j = i32[laneOffset + blockSize32 - 16] & (N - 1);
-              const vIdx = (j * takeP + k) * blockSize32;
-              copyFast32(x32, laneOffset, V, vIdx, blockSize32);
+          const needTick =
+            !!(setup as AsyncSetup & { isAsync?: boolean }).isAsync ||
+            opts.onProgress !== undefined;
+          const nMask = N - 1;
+          if (takeP === 1 && !needTick) {
+            const jOff = blockSize32 - 16;
+            for (let i = 0; i < N; i++) {
+              const vIdx = (i32[jOff] & nMask) * blockSize32;
+              copyFast32(x32, 0, V, vIdx, blockSize32);
+              mod.blockMix(0, 1, r, 1, r, 1, 1);
             }
-            mod.blockMix(0, takeP, r, 1, r, takeP, 1);
-            if (progress(takeP)) yield;
+            progress(N);
+          } else {
+            for (let i = 0; i < N; i++) {
+              for (let k = 0; k < takeP; k++) {
+                const laneOffset = k * blockSize32;
+                const j = i32[laneOffset + blockSize32 - 16] & nMask;
+                const vIdx = (j * takeP + k) * blockSize32;
+                copyFast32(x32, laneOffset, V, vIdx, blockSize32);
+              }
+              mod.blockMix(0, takeP, r, 1, r, takeP, 1);
+              if (progress(takeP)) yield;
+            }
           }
           // C. Final Result: Copy i32 (containing B final) back to B32
           copyFast32(B32, pIdx * blockSize32, i32, 0, parBlockSize);

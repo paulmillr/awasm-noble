@@ -4,11 +4,32 @@
  * @module
  */
 import * as constants from './constants.ts';
-import { type HashDef } from './hashes-abstract.ts';
+import { EMPTY_HASH_OPTS, type HashDef } from './hashes-abstract.ts';
 import { mkArgon2d, mkArgon2i, mkArgon2id, mkScrypt } from './kdf.ts';
 import type { Modules } from './modules/index.ts';
 import type * as TYPES from './targets/types.ts';
-import { abytes, anumber, isBytes, oidNist, u32, type TArg, type TRet } from './utils.ts';
+import { abytes, anumber, isBytes, oidNist, u32, u8, type TArg, type TRet } from './utils.ts';
+
+// Lazy-init Keccak round constants once per module instance (avoid JS->WASM crossing per hash).
+const keccakInited = /* @__PURE__ */ new WeakSet<object>();
+const initKeccak = (_batchPos: number, _maxBlocks: number, mod: TArg<TYPES.KECCAK24>) => {
+  if (!keccakInited.has(mod)) {
+    mod.initKeccak();
+    keccakInited.add(mod);
+  }
+};
+
+// Precomputed default unkeyed BLAKE2s-256 / BLAKE2b-512 initial states (IV ^ param0).
+const B2S_IV_DEFAULT_U8 = /* @__PURE__ */ (() => {
+  const iv = constants.B2S_IV.slice();
+  iv[0] ^= 0x01010020;
+  return u8(iv);
+})();
+const B2B_IV_DEFAULT_U8 = /* @__PURE__ */ (() => {
+  const iv = constants.B2B_IV.slice();
+  iv[0] ^= 0x01010040;
+  return u8(iv);
+})();
 
 // FIPS 202 §6.1 appends SHA-3 suffix bits `01`; this byte-level wrapper uses `0x06`
 // so the shared Keccak padding path applies those domain bits before pad10*1.
@@ -18,7 +39,7 @@ export const sha3_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   outputLen: 28,
   outputBlockLen: 144,
   oid: /* @__PURE__ */ oidNist(0x07),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 export const sha3_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
   suffix: 0x06,
@@ -26,7 +47,7 @@ export const sha3_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   outputLen: 32,
   outputBlockLen: 136,
   oid: /* @__PURE__ */ oidNist(0x08),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 export const sha3_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
   suffix: 0x06,
@@ -34,7 +55,7 @@ export const sha3_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   outputLen: 48,
   outputBlockLen: 104,
   oid: /* @__PURE__ */ oidNist(0x09),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 export const sha3_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
   suffix: 0x06,
@@ -42,7 +63,7 @@ export const sha3_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   outputLen: 64,
   outputBlockLen: 72,
   oid: /* @__PURE__ */ oidNist(0x0a),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 // Legacy Keccak keeps the original 0x01 domain suffix on Keccak-f[1600].
 // Unlike FIPS 202 SHA3-*, it does not use the SHA-3 0x06 suffix or expose
@@ -52,28 +73,28 @@ export const keccak_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   blockLen: 144,
   outputLen: 28,
   outputBlockLen: 144,
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 export const keccak_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
   suffix: 0x01,
   blockLen: 136,
   outputLen: 32,
   outputBlockLen: 136,
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 export const keccak_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
   suffix: 0x01,
   blockLen: 104,
   outputLen: 48,
   outputBlockLen: 104,
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 export const keccak_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
   suffix: 0x01,
   blockLen: 72,
   outputLen: 64,
   outputBlockLen: 72,
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 // FIPS 202 §6.2: SHAKE128 uses the 1111 domain suffix.
 // It is `0x1f` in this byte-oriented padding path and stays XOF-capable; this
@@ -85,7 +106,7 @@ export const shake128: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   outputBlockLen: 168,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0b),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 // FIPS 202 §6.2: SHAKE256 uses the same 1111 domain suffix (`0x1f` here).
 // It stays XOF-capable; this wrapper keeps a 32-byte library default while
@@ -97,7 +118,7 @@ export const shake256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   outputBlockLen: 136,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0c),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 // This keeps the SHAKE128 algorithm and OID from FIPS 202 Appendix C.
 // It chooses the 32-byte "NIST version" default while staying XOF-capable for
@@ -109,7 +130,7 @@ export const shake128_32: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object
   outputBlockLen: 168,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0b),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 // This keeps the SHAKE256 algorithm and OID from FIPS 202 Appendix C.
 // It chooses the 64-byte "NIST version" default while staying XOF-capable for
@@ -121,7 +142,7 @@ export const shake256_64: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object
   outputBlockLen: 136,
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0c),
-  init: (_batchPos, _maxBlocks, mod) => mod.initKeccak(),
+  init: initKeccak,
 });
 export const sha256: TRet<HashDef<TYPES.SHA256>> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
@@ -342,7 +363,11 @@ export const blake2s: TRet<HashDef<TYPES.BLAKE2S, Blake2Opts>> = /* @__PURE__ */
   // RFC 7693 §4: the default named surface here is BLAKE2s-256 (nn = 32);
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
   outputLen: 32,
-  init: (batchPos, maxBlocks, mod, _, opts = {}) => {
+  init: (batchPos, maxBlocks, mod, _, opts = EMPTY_HASH_OPTS) => {
+    if (opts === EMPTY_HASH_OPTS) {
+      mod.segments['state.state_chunks'][batchPos].set(B2S_IV_DEFAULT_U8);
+      return;
+    }
     mod.segments['state.state_chunks'][batchPos].set(constants.B2S_IV_U8);
     return blake2Init(batchPos, 32, maxBlocks, 64, mod, opts);
   },
@@ -354,7 +379,11 @@ export const blake2b: TRet<HashDef<TYPES.BLAKE2B, Blake2Opts>> = /* @__PURE__ */
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
   outputLen: 64,
   suffix: 0,
-  init: (batchPos, maxBlocks, mod, _, opts = {}) => {
+  init: (batchPos, maxBlocks, mod, _, opts = EMPTY_HASH_OPTS) => {
+    if (opts === EMPTY_HASH_OPTS) {
+      mod.segments['state.state_chunks'][batchPos].set(B2B_IV_DEFAULT_U8);
+      return;
+    }
     mod.segments['state.state_chunks'][batchPos].set(constants.B2B_IV_U8);
     return blake2Init(batchPos, 64, maxBlocks, 128, mod, opts);
   },

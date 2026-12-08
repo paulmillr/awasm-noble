@@ -17,128 +17,291 @@ import type {
 } from '@awasm/compiler/module.js';
 import { array, Module, struct } from '@awasm/compiler/module.js';
 import type { TypeName } from '@awasm/compiler/types.js';
-import { CHUNKS, getLanes, MIN_PER_THREAD, readMSG } from './utils.ts';
-
-const _0x00ff00ff00ff00ffn = /* @__PURE__ */ BigInt('0x00ff00ff00ff00ff');
-const _0x0000ffff0000ffffn = /* @__PURE__ */ BigInt('0x0000ffff0000ffff');
+import { bswap, CHUNKS, getLanes, MIN_PER_THREAD, readMSG } from './utils.ts';
 
 // CMAC is a "mac-like" module, but implemented alongside AES primitives.
 // export { genCmac } from './ciphers.ts';
 
-// 8-bit GHASH table windows: each NIST SP 800-38D 128-bit block becomes 16 table lookups.
-export const GHASH_U64X2_W = 8;
-export const GHASH_U64X2_TABLE_ENTRIES = /* @__PURE__ */ (() =>
-  (1 << GHASH_U64X2_W) * (128 / GHASH_U64X2_W))();
+// 2-tier GHASH/POLYVAL table sizes:
+// - Small tier (<= 32 blocks / 512 B): 2 x 16 = 32 entries (512 B) 4-bit Shoup.
+// - Bulk tier (> 32 blocks / 512 B): 16 x 256 = 4096 entries (64 KB) M8 (0 reductions/block).
+export const GHASH_SMALL_ENTRIES = 32;
+export const GHASH_QM8_ENTRIES = 4096;
+export const GHASH_BIG_THRESHOLD = 32;
 export type U32x4Row = ArraySpec<ScalarSpec<'u32', unknown>, readonly [4]>;
 export type U32x4RowMem = MemorySurface<{ buf: U32x4Row }>['buf'];
-export type U64x2ScalarMem = MemorySurface<{ buf: ScalarSpec<'u64x2', unknown> }>['buf'];
-export type U64x2VecTable = ArraySpec<ScalarSpec<'u64x2', unknown>, readonly [number]>;
-export type U64x2VecTableMem = MemorySurface<{ buf: U64x2VecTable }>['buf'];
+export type U32x4ScalarMem = MemorySurface<{ buf: ScalarSpec<'u32x4', unknown> }>['buf'];
+export type U32ScalarMem = MemorySurface<{ buf: ScalarSpec<'u32', unknown> }>['buf'];
+export type U32x4VecTable = ArraySpec<ScalarSpec<'u32x4', unknown>, readonly [number]>;
+export type U32x4VecTableMem = MemorySurface<{ buf: U32x4VecTable }>['buf'];
 
-export const ghashState = () =>
-  struct({ y: array('u32', {}, 4), y64: 'u64x2', h: array('u32', {}, 4) });
-export const bswap64 = (u64: GetOps<'u64'>, u32: GetOps<'u32'>, x: Val<'u64'>) => {
-  const c8 = u32.castTo('i32', u32.const(8));
-  const c16 = u32.castTo('i32', u32.const(16));
-  const c32 = u32.castTo('i32', u32.const(32));
-  const m1 = u64.const(_0x00ff00ff00ff00ffn);
-  const m2 = u64.const(_0x0000ffff0000ffffn);
-  const v1 = u64.or(u64.shl(u64.and(x, m1), c8), u64.and(u64.shr(x, c8), m1));
-  const v2 = u64.or(u64.shl(u64.and(v1, m2), c16), u64.and(u64.shr(v1, c16), m2));
-  return u64.or(u64.shl(v2, c32), u64.shr(v2, c32));
+export const ghashState = () => struct({ y: 'u32x4', h: array('u32', {}, 4), mode: 'u32' });
+export const ghashTableSpec = () =>
+  struct({ mode: 'u32', data: array('u32x4', {}, GHASH_QM8_ENTRIES) });
+
+const mkVec32x4 = (
+  u32x4: GetOps<'u32x4'>,
+  a: Val<'u32'>,
+  b: Val<'u32'>,
+  c: Val<'u32'>,
+  d: Val<'u32'>
+) => u32x4.replaceLane(u32x4.replaceLane(u32x4.replaceLane(u32x4.splat(a), 1, b), 2, c), 3, d);
+
+// NIST SP 800-38D §6.3 doubling in BE-word order: right-shift 128-bit state by 1 and XOR 0xe1<<24 when low bit is 1.
+const ghashMul2 = (
+  u32: GetOps<'u32'>,
+  h0: Val<'u32'>,
+  h1: Val<'u32'>,
+  h2: Val<'u32'>,
+  h3: Val<'u32'>
+): [Val<'u32'>, Val<'u32'>, Val<'u32'>, Val<'u32'>] => {
+  const m = u32.sub(u32.const(0), u32.and(h3, u32.const(1)));
+  const nh3 = u32.or(u32.shr(h3, 1), u32.shl(h2, 31));
+  const nh2 = u32.or(u32.shr(h2, 1), u32.shl(h1, 31));
+  const nh1 = u32.or(u32.shr(h1, 1), u32.shl(h0, 31));
+  const nh0 = u32.xor(u32.shr(h0, 1), u32.and(u32.const(0xe1000000), m));
+  return [nh0, nh1, nh2, nh3];
 };
-export const ghashInitTableCore64v = (
+
+// Load GHASH or POLYVAL key H from raw memory words into BE-word GHASH order [h0, h1, h2, h3].
+const ghashLoadKeyBE = (
+  u32: GetOps<'u32'>,
+  h: Pick<U32x4RowMem, 'get'>,
+  mode: 'ghash' | 'polyval'
+): [Val<'u32'>, Val<'u32'>, Val<'u32'>, Val<'u32'>] => {
+  const [w0, w1, w2, w3] = h.get();
+  if (mode === 'polyval') {
+    // RFC 8452 Appendix A: POLYVAL H maps to mulX_GHASH(ByteReverse(H)).
+    // ByteReverse of LE words [w0,w1,w2,w3] in BE-word order is [w3,w2,w1,w0].
+    return ghashMul2(u32, w3, w2, w1, w0);
+  }
+  return [bswap(u32, w0), bswap(u32, w1), bswap(u32, w2), bswap(u32, w3)];
+};
+
+// Branchless binary-tree table build: fills `tables` consecutive `bits`-wide subtables of u32x4.
+// When `rawOut=true`, stores entries directly in raw output byte order (for 16-table M8).
+const ghashFillTables = (
   f: Pick<Scope, 'types' | 'doN'>,
   h: Pick<U32x4RowMem, 'get'>,
-  table: Pick<U64x2VecTableMem, symbol>,
-  tmp: Pick<U64x2VecTableMem, symbol>,
-  mode: 'ghash' | 'polyval'
+  table: Pick<U32x4VecTableMem, symbol | number>,
+  mode: 'ghash' | 'polyval',
+  tables: number,
+  bits: number,
+  rawOut = false
 ) => {
-  const { u32, u64, u64x2, i32 } = f.types;
-  // GHASH reduction constant, aligned to the top byte for the right-shift step.
-  const cPoly = u64.shl(u64.const(0b1110_0001), i32.const(56));
-  // NIST SP 800-38D §6.3:
-  // advance V with a 128-bit right shift and xor R when the dropped low bit is 1.
-  const mul2 = (k0: Val<'u64'>, k1: Val<'u64'>) => {
-    const hi = u64.and(k1, u64.const(1));
-    const nk1 = u64.or(u64.shl(k0, i32.const(63)), u64.shr(k1, i32.const(1)));
-    const mask = u64.sub(u64.const(0), hi);
-    const nk0 = u64.xor(u64.shr(k0, i32.const(1)), u64.and(cPoly, mask));
-    return [nk0, nk1];
-  };
-  const [h0, h1, h2, h3] = h.get();
-  const k0 = u64.fromN('u32', [h0, h1]);
-  const k1 = u64.fromN('u32', [h2, h3]);
-  const kb0 = bswap64(u64, u32, k0);
-  const kb1 = bswap64(u64, u32, k1);
-  const mkVec = (a: Val<'u64'>, b: Val<'u64'>) => u64x2.replaceLane(u64x2.splat(a), 1, b);
-  f.doN([kb0, kb1], u32.const(128 / GHASH_U64X2_W), (w, k0v, k1v) => {
-    const next = f.doN([k0v, k1v], u32.const(GHASH_U64X2_W), (j, d0, d1) => {
-      tmp[j].set(mkVec(bswap64(u64, u32, d0), bswap64(u64, u32, d1)));
-      return mul2(d0, d1);
-    });
-    f.doN([], u32.const(1 << GHASH_U64X2_W), (byte) => {
-      const entry = table[u32.add(u32.mul(w, u32.const(1 << GHASH_U64X2_W)), byte)];
-      const [o] = f.doN([u64x2.const(0)], u32.const(GHASH_U64X2_W), (j, o) => {
-        const shift = i32.sub(i32.const(GHASH_U64X2_W - 1), u32.castTo('i32', j));
-        const bit = u32.and(u32.shr(byte, shift), u32.const(1));
-        const mask = u64.sub(u64.const(0), u64.fromN('u32', bit));
-        return [u64x2.xor(o, u64x2.and(tmp[j].get(), u64x2.splat(mask)))];
-      });
-      if (mode === 'polyval') {
-        // RFC 8452 Appendix A: POLYVAL reuses GHASH via ByteReverse.
-        // Reverse table entries back to POLYVAL order here.
-        const a0 = u64x2.extractLane(o, 0);
-        const a1 = u64x2.extractLane(o, 1);
-        return (entry.set(mkVec(bswap64(u64, u32, a1), bswap64(u64, u32, a0))), []);
+  const { u32, u32x4 } = f.types;
+  const n = 1 << bits;
+  const toStore = (v: Val<'u32x4'>) => (rawOut ? ghashOutVec(f, v, mode) : v);
+  if (tables === 16 && bits === 8) {
+    // Runtime outer loop over 16 byte tables keeps code size tiny while binary-tree fill
+    // builds all 4096 entries in ~4096 v128.xors (vs 32,768 scalar bit-tests).
+    const [ih0, ih1, ih2, ih3] = ghashLoadKeyBE(u32, h, mode);
+    f.doN([ih0, ih1, ih2, ih3], u32.const(16), (t, h0, h1, h2, h3) => {
+      const off = u32.shl(t, 8);
+      table[off].set(u32x4.const(0));
+      let c0 = h0;
+      let c1 = h1;
+      let c2 = h2;
+      let c3 = h3;
+      for (let bit = 128; bit >= 1; bit >>>= 1) {
+        table[u32.add(off, u32.const(bit))].set(toStore(mkVec32x4(u32x4, c0, c1, c2, c3)));
+        [c0, c1, c2, c3] = ghashMul2(u32, c0, c1, c2, c3);
       }
-      return (entry.set(o), []);
+      for (let i = 2; i < 256; i <<= 1) {
+        const bi = u32.add(off, u32.const(i));
+        const base = table[bi].get();
+        if (i <= 4) {
+          for (let j = 1; j < i; j++)
+            table[u32.add(bi, u32.const(j))].set(
+              u32x4.xor(base, table[u32.add(off, u32.const(j))].get())
+            );
+        } else {
+          f.doN([], u32.const(i - 1), (k) => {
+            const j = u32.add(k, u32.const(1));
+            table[u32.add(bi, j)].set(u32x4.xor(base, table[u32.add(off, j)].get()));
+            return [];
+          });
+        }
+      }
+      return [c0, c1, c2, c3];
     });
-    return next;
+    return;
+  }
+  let [h0, h1, h2, h3] = ghashLoadKeyBE(u32, h, mode);
+  for (let t = 0; t < tables; t++) {
+    const off = t * n;
+    table[off].set(u32x4.const(0));
+    // Single-bit basis entries: bit (n/2) is x^0 in GHASH bit-reflected order.
+    for (let bit = n >>> 1; bit >= 1; bit >>>= 1) {
+      table[off + bit].set(toStore(mkVec32x4(u32x4, h0, h1, h2, h3)));
+      [h0, h1, h2, h3] = ghashMul2(u32, h0, h1, h2, h3);
+    }
+    // Linear combinations: T[off + i + j] = T[off + i] ^ T[off + j].
+    for (let i = 2; i < n; i <<= 1) {
+      const bi = off + i;
+      const base = table[bi].get();
+      for (let j = 1; j < i; j++) table[bi + j].set(u32x4.xor(base, table[off + j].get()));
+    }
+  }
+};
+
+export const ghashResetTable = (
+  f: Pick<Scope, 'types' | 'ifElse'>,
+  tableMode: U32ScalarMem,
+  table: Pick<U32x4VecTableMem, 'as8'>
+) => {
+  const { u32 } = f.types;
+  const m = tableMode.get();
+  f.ifElse(u32.ne(m, u32.const(0)), [], () => {
+    tableMode.set(u32.const(0));
+    const bytes = u32.select(
+      u32.eq(m, u32.const(1)),
+      u32.const(GHASH_SMALL_ENTRIES * 16),
+      u32.const(GHASH_QM8_ENTRIES * 16)
+    );
+    table.as8().range(0, bytes).fill(0);
   });
 };
-export const ghashBlocksTableCore64v = (
-  f: Pick<Scope, 'types' | 'doN' | 'getTypeGeneric'>,
+
+// Convert BE-word accumulator y into raw output byte order (GHASH BE or POLYVAL LE).
+export const ghashOutVec = (
+  f: Pick<Scope, 'types'>,
+  y: Val<'u32x4'>,
+  mode: 'ghash' | 'polyval'
+): Val<'u32x4'> => {
+  const { u32x4 } = f.types;
+  return mode === 'polyval' ? u32x4.shuffleLanes(y, y, [3, 2, 1, 0]) : u32x4.swapEndianness(y);
+};
+
+// 2-tier GHASH / POLYVAL block processor:
+// lazily builds 512B 4-bit Shoup for <= 32 blocks or 16KB Quarter-M8 for > 32 blocks.
+export const ghashBlocks2Tier = (
+  f: Pick<Scope, 'types' | 'flags' | 'doN' | 'doN1' | 'ifElse' | 'getTypeGeneric'>,
   blocks: Val<'u32'>,
-  buffer: Pick<U64x2VecTableMem, symbol>,
-  y: U64x2ScalarMem,
-  table: Pick<U64x2VecTableMem, symbol>,
+  buffer: Pick<U32x4VecTableMem, symbol>,
+  y: U32x4ScalarMem,
+  h: Pick<U32x4RowMem, 'get'>,
+  table: Pick<U32x4VecTableMem, symbol | number>,
+  tableMode: U32ScalarMem,
   mode: 'ghash' | 'polyval',
   clear = false
 ) => {
-  const { u32, u64, u64x2, i32 } = f.types;
-  const mask = u32.const((1 << GHASH_U64X2_W) - 1);
-  const mulTable = (x: Val<'u64x2'>, reverse: boolean) => {
-    let o = u64x2.const(0);
-    const x0 = u64x2.extractLane(x, 0);
-    const x1 = u64x2.extractLane(x, 1);
-    // RFC 8452 Appendix A: POLYVAL multiplies ByteReverse(X_i).
-    // Reverse lanes and bytes within each lane here.
-    const xs = reverse ? [x1, x0] : [x0, x1];
-    let w = u32.const(0);
-    for (let wi = 0; wi < xs.length; wi++) {
-      const from = reverse ? 7 : 0;
-      const to = reverse ? -1 : 8;
-      const step = reverse ? -1 : 1;
-      for (let bytePos = from; bytePos !== to; bytePos += step) {
-        const byteU64 = u64.and(u64.shr(xs[wi], i32.const(bytePos * 8)), u64.const(0xff));
-        const byte = u32.fromN('u64', byteU64);
-        for (let bitPos = 8 / GHASH_U64X2_W - 1; bitPos >= 0; bitPos--) {
-          const bit = u32.and(u32.shr(byte, i32.const(GHASH_U64X2_W * bitPos)), mask);
-          o = u64x2.xor(o, table[u32.add(u32.mul(w, u32.const(1 << GHASH_U64X2_W)), bit)].get());
-          w = u32.add(w, u32.const(1));
+  const { u32, u32x4, u8x16 } = f.types;
+  f.ifElse(u32.ne(blocks, u32.const(0)), [], () => {
+    const need = u32.select(
+      u32.gt(blocks, u32.const(GHASH_BIG_THRESHOLD)),
+      u32.const(2),
+      u32.const(1)
+    );
+    const curMode = tableMode.get();
+    f.ifElse(u32.lt(curMode, need), [], () => {
+      f.ifElse(
+        u32.eq(need, u32.const(2)),
+        [],
+        () => {
+          ghashFillTables(f, h, table, mode, 16, 8, true);
+          tableMode.set(u32.const(2));
+        },
+        () => {
+          ghashFillTables(f, h, table, mode, 2, 4, false);
+          tableMode.set(u32.const(1));
         }
+      );
+    });
+    const zero = u32x4.const(0);
+    const zero8 = u8x16.const(0);
+    const toBE = (raw: Val<'u32x4'>) =>
+      mode === 'polyval' ? u32x4.shuffleLanes(raw, raw, [3, 2, 1, 0]) : u32x4.swapEndianness(raw);
+
+    // Multiply z by x^8 mod (x^128 + x^7 + x^2 + x + 1) in BE-word u32x4 form (zero tables).
+    const mulX8 = (z: Val<'u32x4'>) => {
+      const a = u32.and(u32x4.extractLane(z, 3), u32.const(0xff));
+      const r0 = u32.xor(u32.shl(a, 24), u32.shl(a, 23), u32.shl(a, 22), u32.shl(a, 17));
+      if (f.flags.nativeSIMD) {
+        const z8 = u8x16.fromN('u32x4', z);
+        const s8 = u8x16.shuffleLanes(
+          z8,
+          zero8,
+          [1, 2, 3, 16, 5, 6, 7, 0, 9, 10, 11, 4, 13, 14, 15, 8]
+        );
+        const shifted = u32x4.fromN('u8x16', s8);
+        return u32x4.xor(shifted, u32x4.replaceLane(zero, 0, r0));
       }
-    }
-    return o;
-  };
-  // NIST SP 800-38D §6.4 / RFC 8452 §3:
-  // fold each block by xoring it into the accumulator before the field multiply.
-  const yv = f.doN([y.get()], blocks, (chunkPos, s0) => [
-    mulTable(u64x2.xor(s0, readMSG(f, buffer[chunkPos], clear)), mode === 'polyval'),
-  ]);
-  y.set(yv[0]);
+      const z0 = u32x4.extractLane(z, 0);
+      const z1 = u32x4.extractLane(z, 1);
+      const z2 = u32x4.extractLane(z, 2);
+      const z3 = u32x4.extractLane(z, 3);
+      return mkVec32x4(
+        u32x4,
+        u32.xor(u32.shr(z0, 8), r0),
+        u32.or(u32.shr(z1, 8), u32.shl(z0, 24)),
+        u32.or(u32.shr(z2, 8), u32.shl(z1, 24)),
+        u32.or(u32.shr(z3, 8), u32.shl(z2, 24))
+      );
+    };
+
+    const m8Word = (w: Val<'u32'>, baseIdx: number, rev: boolean) => {
+      const b0 = u32.and(w, u32.const(0xff));
+      const b1 = u32.and(u32.shr(w, 8), u32.const(0xff));
+      const b2 = u32.and(u32.shr(w, 16), u32.const(0xff));
+      const b3 = u32.shr(w, 24);
+      const bs = rev ? [b3, b2, b1, b0] : [b0, b1, b2, b3];
+      const i0 = baseIdx === 0 ? bs[0]! : u32.add(bs[0]!, u32.const(baseIdx));
+      const i1 = u32.add(bs[1]!, u32.const(baseIdx + 256));
+      const i2 = u32.add(bs[2]!, u32.const(baseIdx + 512));
+      const i3 = u32.add(bs[3]!, u32.const(baseIdx + 768));
+      return u32x4.xor(
+        u32x4.xor(table[i0].get(), table[i1].get()),
+        u32x4.xor(table[i2].get(), table[i3].get())
+      );
+    };
+
+    const activeMode = tableMode.get();
+    f.ifElse(
+      u32.eq(activeMode, u32.const(2)),
+      [],
+      () => {
+        // Tier 2: 16-table M8 directly in raw byte order (16 v128 loads + 15 xors, zero reductions).
+        const isRev = mode === 'polyval';
+        const yRaw0 = ghashOutVec(f, y.get(), mode);
+        const [yRaw] = f.doN1([yRaw0], blocks, (chunkPos, sRaw) => {
+          const x = u32x4.xor(sRaw, readMSG(f, buffer[chunkPos], clear));
+          const w0 = u32x4.extractLane(x, isRev ? 3 : 0);
+          const w1 = u32x4.extractLane(x, isRev ? 2 : 1);
+          const w2 = u32x4.extractLane(x, isRev ? 1 : 2);
+          const w3 = u32x4.extractLane(x, isRev ? 0 : 3);
+          return [
+            u32x4.xor(
+              u32x4.xor(m8Word(w0, 0, isRev), m8Word(w1, 1024, isRev)),
+              u32x4.xor(m8Word(w2, 2048, isRev), m8Word(w3, 3072, isRev))
+            ),
+          ];
+        });
+        y.set(toBE(yRaw));
+      },
+      () => {
+        // Tier 1: 4-bit 2-table Shoup (512 B table, fast init & wipe for small inputs).
+        const [yv] = f.doN1([y.get()], blocks, (chunkPos, s) => {
+          const x = u32x4.xor(s, toBE(readMSG(f, buffer[chunkPos], clear)));
+          let z = zero;
+          for (let wi = 3; wi >= 0; wi--) {
+            const w = u32x4.extractLane(x, wi);
+            for (let k = 0; k < 4; k++) {
+              if (wi < 3 || k > 0) z = mulX8(z);
+              const b = k === 0 ? w : u32.shr(w, k * 8);
+              const hi = u32.and(u32.shr(b, 4), u32.const(0xf));
+              const lo = u32.add(u32.and(b, u32.const(0xf)), u32.const(16));
+              z = u32x4.xor(z, u32x4.xor(table[hi].get(), table[lo].get()));
+            }
+          }
+          return [z];
+        });
+        y.set(yv);
+      }
+    );
+  });
 };
+
 const resetBatch = (
   f: Pick<Scope, 'types' | 'doN'> & {
     memory: {
@@ -164,17 +327,34 @@ const resetBatch = (
   );
 };
 const ghashBatchState = /* @__PURE__ */ struct({
-  // Generic hash-state slot; GHASH/POLYVAL use ghash.y64 as the live accumulator.
+  // Generic hash-state slot; GHASH/POLYVAL use ghash.y as the live accumulator.
   state: /* @__PURE__ */ array('u32', {}, 4),
   ghash: /* @__PURE__ */ ghashState(),
-  table64v: /* @__PURE__ */ array('u64x2', {}, GHASH_U64X2_TABLE_ENTRIES),
-  tmp64v: /* @__PURE__ */ array('u64x2', {}, GHASH_U64X2_W),
+  table: /* @__PURE__ */ array('u32x4', {}, GHASH_QM8_ENTRIES),
 });
 const ghashMod = (name: string) =>
   new Module(name)
     .batchMem('state', ghashBatchState)
     .mem('buffer', array('u32', {}, CHUNKS, 4))
-    .fn('reset', ['u32', 'u32', 'u32', 'u32', 'u32'], 'void', resetBatch)
+    .fn(
+      'reset',
+      ['u32', 'u32', 'u32', 'u32', 'u32'],
+      'void',
+      (f, pos, len, written, blockLen, max) => {
+        const { u32 } = f.types;
+        const perBlock = u32.div(blockLen, u32.const(4));
+        const buffer = f.memory.buffer.reshape(pos, max, perBlock);
+        f.doN([], len, (cnt: Val<'u32'>) => {
+          const p = u32.add(pos, cnt);
+          const st = f.memory.state[p];
+          ghashResetTable(f, st.ghash.mode, st.table);
+          st.state.as8().zero();
+          st.ghash.as8().zero();
+          buffer[p].as8().range(0, written).fill(0);
+          return [];
+        });
+      }
+    )
     .fn(
       'padding',
       ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
@@ -201,20 +381,20 @@ const ghashOutBlocks = (
   lanes: number,
   pos: Val<'u32'>,
   b: Val<'u32'>,
-  max: Val<'u32'>
+  max: Val<'u32'>,
+  mode: 'ghash' | 'polyval'
 ) => {
   const { u32 } = f.types;
   f.doN([], u32.const(lanes), (i: Val<'u32'>) => {
     const p = u32.add(pos, i);
-    const buffer = f.memory.buffer.reshape(p, max, 4)[p].as('u64x2').reshape(max);
-    // ghash.y64 already holds GHASH Y_m or POLYVAL S_s in output byte order.
-    const out = f.memory.state[p].ghash.y64.get();
+    const buffer = f.memory.buffer.reshape(p, max, 4)[p].as('u32x4').reshape(max);
+    const out = ghashOutVec(f, f.memory.state[p].ghash.y.get(), mode);
     // Fixed-output wrapper exposes at most one block; loop keeps the generic output interface.
     return (f.doN([], b, (chunkPos: Val<'u32'>) => (buffer[chunkPos].set(out), [])), []);
   });
 };
 const ghashProcessBlocks = (
-  f: Pick<Scope, 'types' | 'doN' | 'getTypeGeneric'> & {
+  f: Pick<Scope, 'types' | 'flags' | 'doN' | 'doN1' | 'ifElse' | 'getTypeGeneric'> & {
     memory: {
       state: Pick<MemorySurface<GhashBatchSegs>['state'], symbol>;
       buffer: MemorySurface<BufSegs>['buffer'];
@@ -232,31 +412,29 @@ const ghashProcessBlocks = (
   const run = u32.sub(b, pad);
   f.doN([], u32.const(lanes), (i: Val<'u32'>) => {
     const p = u32.add(pos, i);
-    const buffer = f.memory.buffer.reshape(p, max, 4)[p].as('u64x2').reshape(max);
-    const table = f.memory.state[p].table64v.reshape(GHASH_U64X2_TABLE_ENTRIES);
-    ghashBlocksTableCore64v(f, run, buffer, f.memory.state[p].ghash.y64, table, mode, true);
+    const buffer = f.memory.buffer.reshape(p, max, 4)[p].as('u32x4').reshape(max);
+    const st = f.memory.state[p];
+    const table = st.table.reshape(GHASH_QM8_ENTRIES);
+    ghashBlocks2Tier(f, run, buffer, st.ghash.y, st.ghash.h, table, st.ghash.mode, mode, true);
     return [];
   });
 };
 const ghashInitBatch = (
-  f: Pick<Scope, 'types' | 'doN'> & {
+  f: Pick<Scope, 'types' | 'ifElse'> & {
     memory: { state: Pick<MemorySurface<GhashBatchSegs>['state'], symbol> };
   },
-  pos: Val<'u32'>,
-  mode: 'ghash' | 'polyval'
+  pos: Val<'u32'>
 ) => {
-  const { u32, u64x2 } = f.types;
-  // NIST SP 800-38D §6.4 / RFC 8452 §3: reset the accumulator before table init.
-  f.memory.state[pos].ghash.y.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
-  f.memory.state[pos].ghash.y64.set(u64x2.const(0));
-  f.memory.state[pos].state.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
-  const table = f.memory.state[pos].table64v.reshape(GHASH_U64X2_TABLE_ENTRIES);
-  const tmp = f.memory.state[pos].tmp64v.reshape(GHASH_U64X2_W);
-  ghashInitTableCore64v(f, f.memory.state[pos].ghash.h, table, tmp, mode);
+  const { u32, u32x4 } = f.types;
+  const st = f.memory.state[pos];
+  // Clear any previously active table entries if re-initialized without reset, then reset accumulator.
+  ghashResetTable(f, st.ghash.mode, st.table);
+  st.ghash.y.set(u32x4.const(0));
+  st.state.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
 };
 export const genGhash = (type: TypeName, _opts: {}) =>
   ghashMod('ghash')
-    .fn('macInit', ['u32'], 'void', (f, batchPos) => ghashInitBatch(f, batchPos, 'ghash'))
+    .fn('macInit', ['u32'], 'void', (f, batchPos) => ghashInitBatch(f, batchPos))
     .batchFn(
       'processBlocks',
       { lanes: getLanes(type), perThread: MIN_PER_THREAD },
@@ -267,29 +445,11 @@ export const genGhash = (type: TypeName, _opts: {}) =>
       'processOutBlocks',
       { lanes: getLanes(type), perThread: MIN_PER_THREAD },
       ['u32', 'u32', 'u32'],
-      ghashOutBlocks
+      (f, l, p, b, m) => ghashOutBlocks(f, l, p, b, m, 'ghash')
     );
 export const genPolyval = (type: TypeName, { reverse: _reverse }: { reverse: true }) =>
   ghashMod('polyval')
-    .fn('macInit', ['u32'], 'void', (f, batchPos) => {
-      const { u32 } = f.types;
-      // RFC 8452 Appendix A: convert POLYVAL H to mulX_GHASH(ByteReverse(H)) in module-owned state.
-      const k = f.memory.state[batchPos].ghash.h.as8();
-      f.doN([], u32.const(8), (i) => {
-        const j = u32.sub(u32.const(15), i);
-        const a = k[u32.add(u32.const(0), i)].get();
-        const b = k[u32.add(u32.const(0), j)].get();
-        return (k[u32.add(u32.const(0), i)].set(b), k[u32.add(u32.const(0), j)].set(a), []);
-      });
-      const mask = u32.sub(u32.const(0), u32.and(k[15].get(), u32.const(1)));
-      f.doN1([u32.const(0)], u32.const(16), (i, carry) => {
-        const t = k[i].get();
-        k[i].set(u32.and(u32.or(u32.shr(t, 1), carry), u32.const(0xff)));
-        return [u32.shl(u32.and(t, u32.const(1)), 7)];
-      });
-      k[0].set(u32.xor(k[0].get(), u32.and(mask, u32.const(0b1110_0001))));
-      ghashInitBatch(f, batchPos, 'polyval');
-    })
+    .fn('macInit', ['u32'], 'void', (f, batchPos) => ghashInitBatch(f, batchPos))
     .batchFn(
       'processBlocks',
       { lanes: getLanes(type), perThread: MIN_PER_THREAD },
@@ -300,7 +460,7 @@ export const genPolyval = (type: TypeName, { reverse: _reverse }: { reverse: tru
       'processOutBlocks',
       { lanes: getLanes(type), perThread: MIN_PER_THREAD },
       ['u32', 'u32', 'u32'],
-      ghashOutBlocks
+      (f, l, p, b, m) => ghashOutBlocks(f, l, p, b, m, 'polyval')
     );
 type U64View = ArrayLike<{ get: () => Val<'u64'>; set: (v: Val<'u64'>) => void }> & {
   as: (type: 'u32') => ArrayLike<{ get: () => Val<'u32'>; set: (v: Val<'u32'>) => void }>;
@@ -499,65 +659,159 @@ const polyBlocksMul = <T>(
     set(H);
   });
 };
+// Parallel 2-pass carry reduction for 5-limb 26-bit u64 accumulators (p = 2^130 - 5).
+// Ends with H[0] < 2^26 and H[1..4] < 2^26 + 2048 so polyFinish's invariants hold.
+const polyReduce5 = (u64: GetOps<'u64'>, s: Val<'u64'>[]): Val<'u32'>[] => {
+  const mask = u64.const(WIDE_LIMB_SPEC.mask);
+  const c5 = u64.const(5);
+  // Pass 1: all 5 carries independent (breaks 5-stage serial dependency chain).
+  const c0 = u64.shr(s[0], 26);
+  const c1 = u64.shr(s[1], 26);
+  const c2 = u64.shr(s[2], 26);
+  const c3 = u64.shr(s[3], 26);
+  const c4 = u64.shr(s[4], 26);
+  const t0 = u64.add(u64.and(s[0], mask), u64.mul(c4, c5));
+  const t1 = u64.add(u64.and(s[1], mask), c0);
+  const t2 = u64.add(u64.and(s[2], mask), c1);
+  const t3 = u64.add(u64.and(s[3], mask), c2);
+  const t4 = u64.add(u64.and(s[4], mask), c3);
+  // Pass 2: fold remaining carries in parallel.
+  const d0 = u64.shr(t0, 26);
+  const d1 = u64.shr(t1, 26);
+  const d2 = u64.shr(t2, 26);
+  const d3 = u64.shr(t3, 26);
+  const d4 = u64.shr(t4, 26);
+  let o0 = u64.add(u64.and(t0, mask), u64.mul(d4, c5));
+  let o1 = u64.add(u64.and(t1, mask), d0);
+  const o2 = u64.add(u64.and(t2, mask), d1);
+  const o3 = u64.add(u64.and(t3, mask), d2);
+  const o4 = u64.add(u64.and(t4, mask), d3);
+  // Guarantee o0 < 2^26 for polyFinish.
+  const f0 = u64.shr(o0, 26);
+  o0 = u64.and(o0, mask);
+  o1 = u64.add(o1, f0);
+  return [
+    u64.toN('u32', o0),
+    u64.toN('u32', o1),
+    u64.toN('u32', o2),
+    u64.toN('u32', o3),
+    u64.toN('u32', o4),
+  ];
+};
 const polyBlocksMul4 = (
   f: Pick<Scope, 'types' | 'doN1' | 'ifElse'>,
   poly: PolyMem,
   b: Val<'u32'>,
   last: Val<'u32'>,
   l: Val<'u32'>,
-  read: (chunkPos: Val<'u32'>) => Val<'u32'>[],
-  spec: LimbSpec,
-  r: Val<'u32'>[],
-  r5: Val<'u32'>[],
-  ops: MulOps<Val<'u64'>>,
-  set: (H: Val<'u32'>[]) => void,
-  mul4: { rList: ArrayLike<Val<'u32'>[]>; r5List: ArrayLike<Val<'u32'>[]> }
+  read: (chunkPos: Val<'u32'>) => Val<'u32'>[]
 ) => {
   const { u32, u64 } = f.types;
-  let H = getU32Arr(poly.h, spec.count);
-  const hasLeft = u32.ne(l, u32.const(0));
-  const runSmall = (chunk: Val<'u32'>, read: (chunkPos: Val<'u32'>) => Val<'u32'>[]) =>
-    polyBlocksMul<Val<'u64'>>(f, poly, chunk, last, l, read, spec, r, r5, ops, set);
-  f.ifElse(u32.or(u32.lt(b, u32.const(4)), u32.and(last, hasLeft)), [], () => {
-    runSmall(b, read);
-  });
+  const spec = WIDE_LIMB_SPEC;
+  const u64ops = makeU64Ops(u64);
+  const setH = (H: Val<'u32'>[]) => {
+    for (let i = 0; i < spec.count; i++) poly.h[i].set(u64.fromN('u32', H[i]));
+  };
+  const runSmall = (chunk: Val<'u32'>, rd: (chunkPos: Val<'u32'>) => Val<'u32'>[]) => {
+    f.ifElse(u32.ne(chunk, u32.const(0)), [], () => {
+      const rU = new Array<Val<'u64'>>(spec.count);
+      const r5U = new Array<Val<'u64'>>(spec.count);
+      for (let i = 0; i < spec.count; i++) {
+        rU[i] = poly.r[3][i].get();
+        r5U[i] = poly.r5[3][i].get();
+      }
+      let H = getU32Arr(poly.h, spec.count);
+      [H] = f.doN1([H], chunk, (chunkPos: Val<'u32'>, H: Val<'u32', unknown>[]) => {
+        const hibit = u32.select(
+          u32.and(
+            last,
+            u32.and(u32.eq(u32.add(chunkPos, u32.const(1)), chunk), u32.ne(l, u32.const(0)))
+          ),
+          u32.const(0),
+          u32.shl(u32.const(1), spec.hibit)
+        );
+        const m = parseWithSpec(u32, rd(chunkPos), hibit, spec);
+        const a = new Array<Val<'u64'>>(spec.count);
+        for (let i = 0; i < spec.count; i++) a[i] = u64.fromN('u32', u32.add(H[i], m[i]));
+        const s = new Array<Val<'u64'>>(spec.count);
+        for (let j = 0; j < spec.count; j++) {
+          let acc = u64.mul(a[0], j >= 0 ? rU[j] : r5U[j + spec.count]);
+          for (let k = 1; k < spec.count; k++) {
+            const idx = j - k;
+            acc = u64.add(acc, u64.mul(a[k], idx >= 0 ? rU[idx] : r5U[idx + spec.count]));
+          }
+          s[j] = acc;
+        }
+        return [polyReduce5(u64, s)];
+      });
+      setH(H);
+    });
+  };
+  const hasPartial = u32.and(last, u32.ne(l, u32.const(0)));
+  const fullBlocks = u32.sub(b, u32.select(hasPartial, u32.const(1), u32.const(0)));
+  const groups = u32.shr(fullBlocks, 2);
   f.ifElse(
-    u32.and(
-      u32.ne(u32.shr(b, 2), u32.const(0)),
-      u32.or(u32.eq(last, u32.const(0)), u32.eq(l, u32.const(0)))
-    ),
+    u32.ne(groups, u32.const(0)),
     [],
     () => {
-      const groups = u32.shr(b, 2);
-      [H] = f.doN1([H], groups, (gi: Val<'u32'>, H: Val<'u32', unknown>[]) => {
-        const base = u32.mul(gi, u32.const(4));
-        const hibit = u32.shl(u32.const(1), spec.hibit);
-        const m = new Array<Val<'u32'>[]>(4);
-        for (let i = 0; i < 4; i++) {
-          const pos = u32.add(base, u32.const(i));
-          m[i] = parseWithSpec(u32, read(pos), hibit, spec);
+      // Lazy power table: compute r^2, r^3, r^4 only when >= 4 full blocks are processed.
+      f.ifElse(u32.eq(poly.hasPow.get(), u32.const(0)), [], () => {
+        const r1 = getU32Arr(poly.r[3], spec.count);
+        const r5_1 = getU32Arr(poly.r5[3], spec.count);
+        const c5 = u32.const(5);
+        let prev = r1;
+        for (let j = 1; j < 4; j++) {
+          const cur = mulReduce(u64ops, spec, prev, r1, r5_1);
+          for (let i = 0; i < spec.count; i++) {
+            poly.r[3 - j][i].set(u64.fromN('u32', cur[i]));
+            poly.r5[3 - j][i].set(u64.fromN('u32', u32.mul(cur[i], c5)));
+          }
+          prev = cur;
         }
-        const a = new Array<Val<'u32'>>(spec.count);
-        for (let i = 0; i < spec.count; i++) a[i] = u32.add(H[i], m[0][i]);
+        poly.hasPow.set(u32.const(1));
+      });
+      // Hoist r^4..r and 5*r^4..5*r directly as u64 locals before the loop.
+      const rU = new Array<Val<'u64'>[]>(4);
+      const r5U = new Array<Val<'u64'>[]>(4);
+      for (let i = 0; i < 4; i++) {
+        rU[i] = new Array<Val<'u64'>>(spec.count);
+        r5U[i] = new Array<Val<'u64'>>(spec.count);
+        for (let j = 0; j < spec.count; j++) {
+          rU[i][j] = poly.r[i][j].get();
+          r5U[i][j] = poly.r5[i][j].get();
+        }
+      }
+      let H = getU32Arr(poly.h, spec.count);
+      const hibit = u32.shl(u32.const(1), spec.hibit);
+      [H] = f.doN1([H], groups, (gi: Val<'u32'>, H: Val<'u32', unknown>[]) => {
+        const base = u32.shl(gi, 2);
+        const m0 = parseWithSpec(u32, read(base), hibit, spec);
+        const m1 = parseWithSpec(u32, read(u32.add(base, u32.const(1))), hibit, spec);
+        const m2 = parseWithSpec(u32, read(u32.add(base, u32.const(2))), hibit, spec);
+        const m3 = parseWithSpec(u32, read(u32.add(base, u32.const(3))), hibit, spec);
+        const a0 = new Array<Val<'u64'>>(spec.count);
+        const a1 = new Array<Val<'u64'>>(spec.count);
+        const a2 = new Array<Val<'u64'>>(spec.count);
+        const a3 = new Array<Val<'u64'>>(spec.count);
+        for (let i = 0; i < spec.count; i++) {
+          a0[i] = u64.fromN('u32', u32.add(H[i], m0[i]));
+          a1[i] = u64.fromN('u32', m1[i]);
+          a2[i] = u64.fromN('u32', m2[i]);
+          a3[i] = u64.fromN('u32', m3[i]);
+        }
+        const inputs = [a0, a1, a2, a3];
         const d = new Array<Val<'u64'>[]>(4);
         // Four full-block updates fold to (H+m0)r^4 + m1r^3 + m2r^2 + m3r.
         for (let i = 0; i < 4; i++) {
-          const [h, r, r5] = [i === 0 ? a : m[i], mul4.rList[i], mul4.r5List[i]];
-          const hU = new Array<Val<'u64'>>(spec.count);
-          const rU = new Array<Val<'u64'>>(spec.count);
-          const r5U = new Array<Val<'u64'>>(spec.count);
-          for (let j = 0; j < spec.count; j++) {
-            hU[j] = u64.fromN('u32', h[j]);
-            rU[j] = u64.fromN('u32', r[j]);
-            r5U[j] = u64.fromN('u32', r5[j]);
-          }
+          const hU = inputs[i];
+          const ri = rU[i];
+          const r5i = r5U[i];
           const di = new Array<Val<'u64'>>(spec.count);
           for (let j = 0; j < spec.count; j++) {
-            let acc = u64.const(0);
-            for (let k = 0; k < spec.count; k++) {
+            let acc = u64.mul(hU[0], ri[j]);
+            for (let k = 1; k < spec.count; k++) {
               const idx = j - k;
-              const mul = idx >= 0 ? rU[idx] : r5U[idx + spec.count];
-              acc = u64.add(acc, u64.mul(hU[k], mul));
+              acc = u64.add(acc, u64.mul(hU[k], idx >= 0 ? ri[idx] : r5i[idx + spec.count]));
             }
             di[j] = acc;
           }
@@ -566,27 +820,17 @@ const polyBlocksMul4 = (
         const s = new Array<Val<'u64'>>(spec.count);
         for (let i = 0; i < spec.count; i++)
           s[i] = u64.add(u64.add(d[0][i], d[1][i]), u64.add(d[2][i], d[3][i]));
-        const mask = u64.const(spec.mask);
-        let c = u64.const(0);
-        for (let i = 0; i < spec.count; i++) {
-          s[i] = u64.add(s[i], c);
-          c = u64.shr(s[i], spec.bits);
-          s[i] = u64.and(s[i], mask);
-        }
-        s[0] = u64.add(s[0], u64.mul(c, u64.const(5)));
-        c = u64.shr(s[0], spec.bits);
-        s[0] = u64.and(s[0], mask);
-        s[1] = u64.add(s[1], c);
-        const out = new Array<Val<'u32'>>(spec.count);
-        for (let i = 0; i < spec.count; i++) out[i] = u64.toN('u32', s[i]);
-        return [out];
+        return [polyReduce5(u64, s)];
       });
-      set(H);
-      const tail = u32.and(b, u32.const(3));
+      setH(H);
+      const done = u32.shl(groups, 2);
+      const tail = u32.sub(b, done);
       f.ifElse(u32.ne(tail, u32.const(0)), [], () => {
-        const base = u32.shl(groups, 2);
-        runSmall(tail, (chunkPos: Val<'u32'>) => read(u32.add(base, chunkPos)));
+        runSmall(tail, (chunkPos: Val<'u32'>) => read(u32.add(done, chunkPos)));
       });
+    },
+    () => {
+      runSmall(b, read);
     }
   );
 };
@@ -599,27 +843,7 @@ const polyBlocksDual = (
   read: (chunkPos: Val<'u32'>) => Val<'u32'>[]
 ) => {
   if (f.flags.native64bit) {
-    const { u64 } = f.types;
-    const readPowers = (src: Pick<PolyMem['r'], number>) =>
-      [0, 1, 2, 3].map((i) => getU32Arr(src[i], WIDE_LIMB_SPEC.count));
-    const rList = readPowers(poly.r);
-    const r5List = readPowers(poly.r5);
-    polyBlocksMul4(
-      f,
-      poly,
-      b,
-      last,
-      l,
-      read,
-      WIDE_LIMB_SPEC,
-      rList[3],
-      r5List[3],
-      makeU64Ops(u64),
-      (H) => {
-        for (let i = 0; i < WIDE_LIMB_SPEC.count; i++) poly.h[i].set(u64.fromN('u32', H[i]));
-      },
-      { rList, r5List }
-    );
+    polyBlocksMul4(f, poly, b, last, l, read);
     return;
   }
   const { u32 } = f.types;
@@ -641,59 +865,42 @@ const polyBlocksDual = (
     (H) => setU32Arr(u32, poly.h, H, LIMB_SPEC.count, false)
   );
 };
-const polyInit = (f: Pick<Scope, 'flags' | 'types'>, poly: PolyMem) => {
+export const polyInitWords = (
+  f: Pick<Scope, 'flags' | 'types'>,
+  poly: PolyMem,
+  kWords: Val<'u32'>[]
+) => {
   const { u32, u64 } = f.types;
-  const key = poly.key.as8('u8');
-  // RFC 8439 §2.5.1 parses Poly1305 key halves as little-endian numbers.
-  const u8to32 = (i: number) => {
-    const b0 = u32.fromN('u8', key[i].get());
-    const b1 = u32.fromN('u8', key[i + 1].get());
-    const b2 = u32.fromN('u8', key[i + 2].get());
-    const b3 = u32.fromN('u8', key[i + 3].get());
-    return u32.or(b0, u32.or(u32.shl(b1, 8), u32.or(u32.shl(b2, 16), u32.shl(b3, 24))));
-  };
-  const padU32 = new Array<Val<'u32', unknown>>(4);
-  for (let i = 0; i < 4; i++) padU32[i] = u8to32(16 + i * 4);
   const spec = getSpec(!!f.flags.native64bit);
-  const rBytes = new Array<Val<'u32', unknown>>(16);
-  for (let i = 0; i < 16; i++) rBytes[i] = u32.fromN('u8', key[i].get());
-  // RFC 8439 §2.5.1: clamp r &= 0x0ffffffc0ffffffc0ffffffc0fffffff.
-  for (const i of [3, 7, 11, 15] as const) rBytes[i] = u32.and(rBytes[i], u32.const(0x0f));
-  for (const i of [4, 8, 12] as const) rBytes[i] = u32.and(rBytes[i], u32.const(0xfc));
-  const w = new Array<Val<'u32', unknown>>(4);
-  for (let i = 0; i < 4; i++) {
-    w[i] = u32.or(
-      rBytes[i * 4],
-      u32.or(u32.shl(rBytes[i * 4 + 1], 8), u32.shl(rBytes[i * 4 + 2], 16))
-    );
-    w[i] = u32.or(w[i], u32.shl(rBytes[i * 4 + 3], 24));
-  }
+  // RFC 8439 §2.5.1: clamp r &= 0x0ffffffc0ffffffc0ffffffc0fffffff (in LE u32 words).
+  const w = [
+    u32.and(kWords[0], u32.const(0x0fffffff)),
+    u32.and(kWords[1], u32.const(0x0ffffffc)),
+    u32.and(kWords[2], u32.const(0x0ffffffc)),
+    u32.and(kWords[3], u32.const(0x0ffffffc)),
+  ];
   const rArr = parseWithSpec(u32, w, u32.const(0), spec);
   const c5 = u32.const(5);
   const r5Arr = rArr.map((v) => u32.mul(v, c5));
   if (f.flags.native64bit) {
-    const u64ops = makeU64Ops(u64);
-    const pow = [rArr];
-    for (let i = 1; i < 4; i++) pow[i] = mulReduce(u64ops, WIDE_LIMB_SPEC, pow[i - 1], rArr, r5Arr);
-    // polyBlocksMul4 consumes [r^4, r^3, r^2, r] to fold four RFC 8439 block updates.
     for (let i = 0; i < WIDE_LIMB_COUNT; i++) {
-      for (let j = 0; j < 4; j++) poly.r[3 - j][i].set(u64.fromN('u32', pow[j][i]));
-      for (let j = 0; j < 4; j++) poly.r5[3 - j][i].set(u64.fromN('u32', u32.mul(pow[j][i], c5)));
+      poly.r[3][i].set(u64.fromN('u32', rArr[i]));
+      poly.r5[3][i].set(u64.fromN('u32', r5Arr[i]));
     }
-    for (let i = WIDE_LIMB_COUNT; i < LIMB_SPEC.count; i++) {
-      for (let j = 0; j < 4; j++) poly.r[j][i].set(u64.const(0));
-      for (let j = 0; j < 4; j++) poly.r5[j][i].set(u64.const(0));
-    }
-    const padOut = poly.pad.get();
-    for (let i = 0; i < 4; i++) padOut[i] = u64.fromN('u32', padU32[i]);
-    for (let i = 4; i < 8; i++) padOut[i] = u64.const(0);
-    poly.pad.set(padOut);
+    for (let i = 0; i < 4; i++) poly.pad[i].set(u64.fromN('u32', kWords[4 + i]));
+    poly.hasPow.set(u32.const(0));
   } else {
     setU32Arr(u32, poly.r[3], rArr, LIMB_SPEC.count);
     setU32Arr(u32, poly.r5[3], r5Arr, LIMB_SPEC.count);
-    setU32Arr(u32, poly.pad, padU32, 4);
+    setU32Arr(u32, poly.pad, [kWords[4], kWords[5], kWords[6], kWords[7]], 4);
   }
   poly.h.as8().zero();
+};
+const polyInit = (f: Pick<Scope, 'flags' | 'types'>, poly: PolyMem) => {
+  const k32 = poly.key.as32();
+  const words = new Array<Val<'u32'>>(8);
+  for (let i = 0; i < 8; i++) words[i] = k32[i].get();
+  polyInitWords(f, poly, words);
 };
 const polyPadAt = (
   f: Pick<Scope, 'types' | 'ifElse'> & {
@@ -745,14 +952,17 @@ export const poly1305Ops =
           (f) => polyFinish(f, f.memory.state.poly, getSpec(!!f.flags.native64bit))
         );
 // RFC 8439 §2.5 Poly1305 state: key, r powers, accumulator, s pad, and tag.
-const polyState = /* @__PURE__ */ struct({
-  key: /* @__PURE__ */ array('u64', {}, 4),
-  r: /* @__PURE__ */ array('u64', {}, 4, 10),
-  r5: /* @__PURE__ */ array('u64', {}, 4, 10),
-  h: /* @__PURE__ */ array('u64', {}, 10),
-  pad: /* @__PURE__ */ array('u64', {}, 8),
-  tag: /* @__PURE__ */ array('u32', {}, 4),
-});
+export const polyStateSpec = () =>
+  struct({
+    key: array('u64', {}, 4),
+    r: array('u64', {}, 4, 10),
+    r5: array('u64', {}, 4, 10),
+    h: array('u64', {}, 10),
+    pad: array('u64', {}, 8),
+    tag: array('u32', {}, 4),
+    hasPow: 'u32',
+  });
+const polyState = /* @__PURE__ */ polyStateSpec();
 const polyBatchState = /* @__PURE__ */ struct({
   // Generic batch scratch/reset slot; Poly1305 arithmetic state lives in the poly field.
   state: /* @__PURE__ */ array('u32', {}, 10),

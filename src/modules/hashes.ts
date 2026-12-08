@@ -28,14 +28,14 @@ import { CHUNKS, getLanes, MIN_PER_THREAD, readMSG, type TArg } from './utils.ts
 const _0n = /* @__PURE__ */ BigInt(0);
 const _8n = /* @__PURE__ */ BigInt(8);
 
-// Generic Chi and Maj functions
+// Generic Chi and Maj functions (3-op Chi and 4-op Maj avoid extra NOT/AND ops on scalar WASM).
 function Chi<V extends Val<UnsignedType, G>, G = unknown>(
   T: GetOps<UnsignedType, G>,
   a: V,
   b: V,
   c: V
 ): V {
-  return T.xor(T.and(a, b), T.andnot(c, a)) as V;
+  return T.xor(c, T.and(a, T.xor(b, c))) as V;
 }
 function Maj<V extends Val<UnsignedType, G>, G = unknown>(
   T: GetOps<UnsignedType, G>,
@@ -43,7 +43,7 @@ function Maj<V extends Val<UnsignedType, G>, G = unknown>(
   b: V,
   c: V
 ): V {
-  return T.xor(T.and(a, b), T.and(a, c), T.and(b, c)) as V;
+  return T.or(T.and(a, b), T.and(c, T.or(a, b))) as V;
 }
 
 type PadCounterReq<T extends TypeName> = {
@@ -123,6 +123,37 @@ function padCounter<T extends UnsignedType>(
       );
 }
 
+// Single-call one-shot digest helper shared across hash modules (padding + compress + squeeze).
+function digestFn() {
+  return <M extends Segs, F extends FnRegistry>(mod: Module<M, F>) =>
+    mod.fn(
+      'digest',
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      'void',
+      (f: any, length, maxBlocks, blockLen, suffix, outBlocks, maxOutBlocks, outBlockLen) => {
+        const T = f.types.u32;
+        const zero = T.const(0);
+        const one = T.const(1);
+        const blocks = T.div(T.add(length, T.sub(blockLen, one)), blockLen);
+        const left = T.sub(T.mul(blocks, blockLen), length);
+        const [pad] = f.functions.padding.call(zero, length, maxBlocks, left, blockLen, suffix);
+        f.functions.processBlocks.call(
+          zero,
+          one,
+          T.add(blocks, pad),
+          maxBlocks,
+          blockLen,
+          one,
+          left,
+          pad
+        );
+        f.ifElse(T.ne(outBlocks, zero), [], () => {
+          f.functions.processOutBlocks.call(zero, one, outBlocks, maxOutBlocks, outBlockLen, one);
+        });
+      }
+    );
+}
+
 export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
   const rounds = 80;
   const counterLen = 8;
@@ -157,10 +188,15 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
           let [A, B, C, D, E] = S;
           const prev = [A, B, C, D, E];
           const W = readMSG(f, buffer[chunkPos]);
-          for (let i = 16; i < rounds; i++) {
-            W[i] = T.rotl(T.xor(W[i - 3], W[i - 8], W[i - 14], W[i - 16]), 1);
-          }
+          // 16-word rolling message schedule keeps register pressure low and schedules E+K+W off the critical path.
           for (let i = 0; i < rounds; i++) {
+            const idx = i & 15;
+            if (i >= 16) {
+              W[idx] = T.rotl(
+                T.xor(T.xor(W[(i - 3) & 15], W[(i - 8) & 15]), T.xor(W[(i - 14) & 15], W[idx])),
+                1
+              );
+            }
             let F, K;
             if (i < 20) {
               F = Chi(T, B, C, D);
@@ -175,7 +211,7 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
               F = T.xor(B, C, D);
               K = 0xca62c1d6;
             }
-            const T1 = T.add(T.rotl(A, 5), F, E, T.const(K), W[i]);
+            const T1 = T.add(T.add(T.add(E, T.const(K)), W[idx]), T.add(T.rotl(A, 5), F));
             E = D;
             D = C;
             C = T.rotl(B, 30);
@@ -189,7 +225,8 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
         counter.set(cnt);
         state.set(S);
       }
-    );
+    )
+    .use(digestFn());
   return mod;
 }
 
@@ -198,8 +235,44 @@ export function genSha2<T extends UnsignedType>(
   opts: { K: any; rounds: number; shifts: number[] }
 ) {
   const { K: K2, rounds, shifts } = opts;
-  const counterLen = type.startsWith('u32') ? 8 : 16;
+  const is32 = type.startsWith('u32');
+  const counterLen = is32 ? 8 : 16;
   const memType = toGeneric<UnsignedType, T>(type);
+  const sha2Block = <G = unknown>(
+    T: GetOps<UnsignedType, G> & OpsFnForType<UnsignedType, Val<UnsignedType, G>, Shift, any>,
+    S: Val<UnsignedType, G>[],
+    W: Val<UnsignedType, G>[],
+    K: Val<UnsignedType, G>[],
+    SH: number[]
+  ): Val<UnsignedType, G>[] => {
+    let [A, B, C, D, E, F, G, H] = S;
+    const prev = [A, B, C, D, E, F, G, H];
+    // 16-word rolling message schedule + (H + K + W)-first critical-path scheduling.
+    for (let i = 0; i < rounds; i++) {
+      const idx = i & 15;
+      if (i >= 16) {
+        const W15 = W[(i - 15) & 15];
+        const W2 = W[(i - 2) & 15];
+        const s0 = T.xor(T.rotr(W15, SH[0]), T.rotr(W15, SH[1]), T.shr(W15, SH[2]));
+        const s1 = T.xor(T.rotr(W2, SH[3]), T.rotr(W2, SH[4]), T.shr(W2, SH[5]));
+        W[idx] = T.add(T.add(W[idx], W[(i - 7) & 15]), T.add(s0, s1));
+      }
+      const t1Base = T.add(T.add(H, K[i]), W[idx]);
+      const sigma1 = T.xor(T.rotr(E, SH[6]), T.rotr(E, SH[7]), T.rotr(E, SH[8]));
+      const T1 = T.add(t1Base, T.add(sigma1, Chi(T, E, F, G)));
+      const sigma0 = T.xor(T.rotr(A, SH[9]), T.rotr(A, SH[10]), T.rotr(A, SH[11]));
+      const T2 = T.add(sigma0, Maj(T, A, B, C));
+      H = G;
+      G = F;
+      F = E;
+      E = T.add(D, T1);
+      D = C;
+      C = B;
+      B = A;
+      A = T.add(T1, T2);
+    }
+    return [A, B, C, D, E, F, G, H].map((v, idx) => T.add(v, prev[idx]));
+  };
   const mod = new Module('sha2')
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 8) }))
     .mem('buffer', array(memType, { swapEndianness: true }, CHUNKS, 16))
@@ -229,51 +302,69 @@ export function genSha2<T extends UnsignedType>(
         const SH = shifts.map((i) => i);
         let cnt = counter.get();
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
-          let [A, B, C, D, E, F, G, H] = S;
-          const prev = [A, B, C, D, E, F, G, H];
           const W = readMSG(f, buffer[chunkPos]);
-          for (let i = 16; i < rounds; i++) {
-            const W15 = W[i - 15];
-            const W2 = W[i - 2];
-            // const s0 = rotr(W15, 7) ^ rotr(W15, 18) ^ (W15 >>> 3);
-            const s0 = T.xor(T.rotr(W15, SH[0]), T.rotr(W15, SH[1]), T.shr(W15, SH[2]));
-            // const s1 = rotr(W2, 17) ^ rotr(W2, 19) ^ (W2 >>> 10);
-            const s1 = T.xor(T.rotr(W2, SH[3]), T.rotr(W2, SH[4]), T.shr(W2, SH[5]));
-            // SHA256_W[i] = (s1 + SHA256_W[i - 7] + s0 + SHA256_W[i - 16]) | 0;
-            W[i] = T.add(s1, W[i - 7], s0, W[i - 16]);
-          }
-          // Compression function main loop: 64 rounds for SHA-224/256, 80 for SHA-384/512.
-          for (let i = 0; i < rounds; i++) {
-            // const sigma1 = rotr(E, 6) ^ rotr(E, 11) ^ rotr(E, 25);
-            const sigma1 = T.xor(T.rotr(E, SH[6]), T.rotr(E, SH[7]), T.rotr(E, SH[8]));
-            // const T1 = (H + sigma1 + Chi(E, F, G) + SHA256_K[i] + SHA256_W[i]) | 0;
-            const T1 = T.add(H, sigma1, Chi(T, E, F, G), K[i], W[i]);
-            // const sigma0 = rotr(A, 2) ^ rotr(A, 13) ^ rotr(A, 22);
-            const sigma0 = T.xor(T.rotr(A, SH[9]), T.rotr(A, SH[10]), T.rotr(A, SH[11]));
-            // const T2 = (sigma0 + Maj(A, B, C)) | 0;
-            const T2 = T.add(sigma0, Maj(T, A, B, C));
-            H = G; // looks like ror(1) on i32x4?
-            G = F;
-            F = E;
-            E = T.add(D, T1);
-            D = C; // these are two separate stuff on which we do ror?
-            C = B;
-            B = A;
-            A = T.add(T1, T2);
-          }
           cnt = u64T.add(cnt, blockLen64);
-          // Add the compressed chunk to the current hash value
-          return [cnt, [A, B, C, D, E, F, G, H].map((v, idx) => T.add(v, prev[idx]))];
+          return [cnt, sha2Block(T as any, S as any, W as any, K as any, SH) as any];
         });
         counter.set(cnt);
         state.set(S);
       }
-    );
+    )
+    .fn('pbkdf2Chunk', ['u32'], 'void', (f, iters) => {
+      // Inner PBKDF2-HMAC-SHA256/512 loop completely inside WASM:
+      // state[0].state = ipad midstate (native), buffer[1][0..7] = opad midstate (native),
+      // buffer[0][0..7] = U (BE), buffer[0][8..15] = T accumulator (BE).
+      // On 32-bit JS targets, keep SHA-512 bundle size compact (JS falls back to generic HMAC).
+      if (!is32 && !f.flags.native64bit) return;
+      const T = f.getTypeGeneric<UnsignedType, T>(type, 1);
+      const K = Array.from(K2).map((i: any) => T.const(i));
+      const SH = shifts.map((i) => i);
+      const ipad = f.memory.state[0].state.get();
+      // buffer has swapEndianness: true; undo it once before the loop for native-endian opad state.
+      const opad = f.memory.buffer[1]
+        .get()
+        .slice(0, 8)
+        .map((w: any) => T.swapEndianness(w));
+      const buf0 = f.memory.buffer[0].get();
+      const padMarker = T.const((is32 ? 0x80000000 : BigInt('0x8000000000000000')) as any);
+      const zeroW = T.const((is32 ? 0 : _0n) as any);
+      // Total hashed bytes per HMAC step: blockLen + outputLen (64+32=96B=768b, 128+64=192B=1536b).
+      const bitLen = T.const((is32 ? 768 : BigInt(1536)) as any);
+      const [uOut, tOut] = f.doN1([buf0.slice(0, 8), buf0.slice(8, 16)], iters, (_cnt, U, Tacc) => {
+        const wIn = [...U, padMarker, zeroW, zeroW, zeroW, zeroW, zeroW, zeroW, bitLen];
+        const inner = sha2Block(T as any, ipad as any, wIn as any, K as any, SH) as any;
+        const wOut = [...inner, padMarker, zeroW, zeroW, zeroW, zeroW, zeroW, zeroW, bitLen];
+        const nextU = sha2Block(T as any, opad as any, wOut as any, K as any, SH) as any;
+        const nextT = Tacc.map((v: any, idx: number) => T.xor(v, nextU[idx]));
+        return [nextU, nextT];
+      });
+      f.memory.buffer[0].set([...uOut, ...tOut]);
+    })
+    .use(digestFn());
   return mod;
 }
 
+// Precompute FIPS-202 Rho+Pi source lane and rotation angle for each destination lane 0..24.
+const KECCAK_PI_SRC = /* @__PURE__ */ (() => {
+  const src = new Uint8Array(25);
+  let cur = 1;
+  for (let k = 0; k < 24; k++) {
+    const dst = constants.SHA3_PI2[k];
+    src[dst] = cur;
+    cur = dst;
+  }
+  return src;
+})();
+const KECCAK_PI_ROT = /* @__PURE__ */ (() => {
+  const rot = new Uint8Array(25);
+  for (let k = 0; k < 24; k++) rot[constants.SHA3_PI2[k]] = constants.SHA3_ROTL[k];
+  return rot;
+})();
+// 6 complemented lanes (XKCP / Bertoni et al.): reduces Chi NOTs from 25/round to 5/round.
+const KECCAK_COMP_LANES = [1, 7, 8, 14, 17, 22] as const;
+
 function keccakFn<T extends UnsignedType>(
-  f: Pick<Scope, 'types' | 'getTypeGeneric' | 'doN1'> & {
+  f: Pick<Scope, 'types' | 'flags' | 'getTypeGeneric' | 'doN1'> & {
     memory: { rc: { [index: symbol]: { get(): Val<'u64'> } } };
   },
   type: T,
@@ -283,42 +374,103 @@ function keccakFn<T extends UnsignedType>(
 ) {
   const { u32 } = f.types;
   const T = f.getTypeGeneric<UnsignedType, T>(type, lanes);
-  return f.doN1([S], u32.const(rounds), (r, S) => {
-    const B = new Array(5).fill(T.const(_0n));
-    // Theta
-    for (let x = 0; x < 5; x++) {
-      for (let y = 0; y < 5; y++) B[x] = T.xor(B[x], S[x + y * 5]);
+  const A = [...S];
+  for (const idx of KECCAK_COMP_LANES) A[idx] = T.not(A[idx]);
+  // Initial column parities C[0..4]; subsequent rounds accumulate next C[0..4] inline during Chi.
+  const C0 = [0, 1, 2, 3, 4].map((x) => T.xor(A[x], A[x + 5], A[x + 10], A[x + 15], A[x + 20]));
+  const oneRound = (
+    S: Val<any, T>[],
+    C: Val<any, T>[],
+    rc: Val<any, T>
+  ): [Val<any, T>[], Val<any, T>[]] => {
+    const D = [0, 1, 2, 3, 4].map((x) => T.xor(C[(x + 4) % 5], T.rotl(C[(x + 1) % 5], 1)));
+    const lane = (dst: number) => {
+      const src = KECCAK_PI_SRC[dst];
+      const rot = KECCAK_PI_ROT[dst];
+      const v = T.xor(S[src], D[src % 5]);
+      return rot ? T.rotl(v, rot) : v;
+    };
+    const N = new Array(25);
+    const nextC = new Array(5);
+
+    // Plane 0 (y=0): 1 NOT (~e2 shared by lanes 1 and 2)
+    {
+      const e0 = lane(0),
+        e1 = lane(1),
+        e2 = lane(2),
+        e3 = lane(3),
+        e4 = lane(4);
+      const ne2 = T.not(e2);
+      N[0] = T.xor(e0, T.and(e1, e2), rc);
+      N[1] = T.xor(e1, T.and(ne2, e3));
+      N[2] = T.xor(ne2, T.or(e3, e4));
+      N[3] = T.xor(e3, T.and(e4, e0));
+      N[4] = T.xor(e4, T.or(e0, e1));
+      for (let x = 0; x < 5; x++) nextC[x] = N[x];
     }
-    for (let x = 0; x < 5; x++) {
-      for (let y_count = 0; y_count < 5; y_count++) {
-        const y = y_count * 5;
-        const i0 = B[(x + 4) % 5];
-        const i1 = T.rotl(B[(x + 1) % 5], 1);
-        S[y + x] = T.xor(S[y + x], i0, i1);
-      }
+    // Plane 1 (y=1): 1 NOT (~e3)
+    {
+      const e0 = lane(5),
+        e1 = lane(6),
+        e2 = lane(7),
+        e3 = lane(8),
+        e4 = lane(9);
+      N[5] = T.xor(e0, T.and(e1, e2));
+      N[6] = T.xor(e1, T.or(e2, e3));
+      N[7] = T.xor(e2, T.or(T.not(e3), e4));
+      N[8] = T.xor(e3, T.and(e4, e0));
+      N[9] = T.xor(e4, T.or(e0, e1));
+      for (let x = 0; x < 5; x++) nextC[x] = T.xor(nextC[x], N[5 + x]);
     }
-    // FIPS 202 applies rho then pi; this loop fuses them by walking the 24 non-(0,0) lanes
-    // in pi order. Current callers use KECCAK-p[1600,24], so rc[r] already matches ir = 0..23.
-    let last = S[1];
-    for (let x = 0; x < 24; x++) {
-      B[0] = S[constants.SHA3_PI2[x]];
-      S[constants.SHA3_PI2[x]] = T.rotl(last, constants.SHA3_ROTL[x]);
-      last = B[0];
+    // Plane 2 (y=2): 1 NOT (~e0)
+    {
+      const e0 = lane(10),
+        e1 = lane(11),
+        e2 = lane(12),
+        e3 = lane(13),
+        e4 = lane(14);
+      N[10] = T.xor(e0, T.and(e1, e2));
+      N[11] = T.xor(e1, T.or(e2, e3));
+      N[12] = T.xor(e2, T.and(e3, e4));
+      N[13] = T.xor(e3, T.or(e4, T.not(e0)));
+      N[14] = T.xor(e4, T.or(e0, e1));
+      for (let x = 0; x < 5; x++) nextC[x] = T.xor(nextC[x], N[10 + x]);
     }
-    // Chi
-    for (let y_step = 0; y_step < 5; y_step++) {
-      let y = y_step * 5;
-      for (let x = 0; x < 5; x++) B[x] = S[y + x];
-      for (let x = 0; x < 5; x++) {
-        const i0 = B[(x + 1) % 5];
-        const i1 = B[(x + 2) % 5];
-        S[y + x] = T.xor(B[x], T.and(T.not(i0), i1)); //((!i0) & (i1))
-      }
+    // Plane 3 (y=3): 1 NOT (~e3)
+    {
+      const e0 = lane(15),
+        e1 = lane(16),
+        e2 = lane(17),
+        e3 = lane(18),
+        e4 = lane(19);
+      N[15] = T.xor(e0, T.or(e1, e2));
+      N[16] = T.xor(e1, T.and(e2, T.not(e3)));
+      N[17] = T.xor(e2, T.and(e3, e4));
+      N[18] = T.xor(e3, T.or(e4, e0));
+      N[19] = T.xor(e4, T.and(e0, e1));
+      for (let x = 0; x < 5; x++) nextC[x] = T.xor(nextC[x], N[15 + x]);
     }
-    // Iota
-    S[0] = T.xor(S[0], T.fromN('u64', f.memory.rc[r].get()));
-    return [S];
-  });
+    // Plane 4 (y=4): 1 NOT (~e3)
+    {
+      const e0 = lane(20),
+        e1 = lane(21),
+        e2 = lane(22),
+        e3 = lane(23),
+        e4 = lane(24);
+      N[20] = T.xor(e0, T.and(e1, e2));
+      N[21] = T.xor(e1, T.or(e2, T.not(e3)));
+      N[22] = T.xor(e2, T.or(e3, e4));
+      N[23] = T.xor(e3, T.and(e4, e0));
+      N[24] = T.xor(e4, T.or(e0, e1));
+      for (let x = 0; x < 5; x++) nextC[x] = T.xor(nextC[x], N[20 + x]);
+    }
+    return [N, nextC];
+  };
+  const [out] = f.doN1([A, C0], u32.const(rounds), (r, S, C) =>
+    oneRound(S, C, T.fromN('u64', f.memory.rc[r].get()))
+  );
+  for (const idx of KECCAK_COMP_LANES) out[idx] = T.not(out[idx]);
+  return [out];
 }
 
 function keccakBlockLenCb<T>(
@@ -366,11 +518,11 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
     .mem('buffer', array(memType, {}, CHUNKS * 25))
     .fn('initKeccak', [], 'void', (f) => {
       const { u64 } = f.types;
-      // Not great: it's mutable. Still, it's better than a hidden table / global.
-      // This has to be done, to make JS version smaller: 30kb vs 200kb per round.
-      // Wasm version isn't affected: it's always 30kb.
-      for (let i = 0; i < constants.SHA3_IOTA.length; i++)
-        f.memory.rc[i].set(u64.const(constants.SHA3_IOTA[i]));
+      // Lazy-init rc once per module instance (SHA3_IOTA[0] === 1n !== 0n; reset does not clear rc).
+      f.ifElse(u64.eqz(f.memory.rc[0].get()), [], () => {
+        for (let i = 0; i < constants.SHA3_IOTA.length; i++)
+          f.memory.rc[i].set(u64.const(constants.SHA3_IOTA[i]));
+      });
     })
     .fn(
       'reset',
@@ -479,7 +631,8 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
         });
         state.set(S);
       }
-    );
+    )
+    .use(digestFn());
   return mod;
 }
 
@@ -523,11 +676,12 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
           // And use the groups in constants, functions, etc. Much simpler
           function ripemd_f(group: number, x: TVal, y: TVal, z: TVal) {
             if (group === 0) return T.xor(x, y, z);
-            if (group === 1) return T.or(T.and(x, y), T.andnot(z, x));
+            if (group === 1) return Chi(T, x, y, z);
             if (group === 2) return T.xor(T.or(x, T.not(y)), z);
-            if (group === 3) return T.or(T.and(x, z), T.andnot(y, z));
+            if (group === 3) return Chi(T, z, x, y);
             return T.xor(x, T.or(y, T.not(z)));
           }
+          // 1:1 interleaved L/R chains expose 2x ILP across the independent left and right datapaths.
           for (let group = 0; group < 5; group++) {
             const rGroup = 4 - group;
             const hbl = constants.RIPEMD160_Kl160[group];
@@ -537,22 +691,15 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
             const sl = constants.RIPEMD160_shiftsL160[group];
             const sr = constants.RIPEMD160_shiftsR160[group];
             for (let i = 0; i < 16; i++) {
-              const tl = T.add(
-                T.rotl(T.add(al, ripemd_f(group, bl, cl, dl), W[rl[i]], T.const(hbl)), sl[i]),
-                el
-              );
+              const lBase = hbl ? T.add(T.add(al, W[rl[i]]), T.const(hbl)) : T.add(al, W[rl[i]]);
+              const rBase = hbr ? T.add(T.add(ar, W[rr[i]]), T.const(hbr)) : T.add(ar, W[rr[i]]);
+              const tl = T.add(T.rotl(T.add(lBase, ripemd_f(group, bl, cl, dl)), sl[i]), el);
+              const tr = T.add(T.rotl(T.add(rBase, ripemd_f(rGroup, br, cr, dr)), sr[i]), er);
               al = el;
               el = dl;
               dl = T.rotl(cl, 10);
               cl = bl;
               bl = tl;
-            }
-            // 2 loops are 10% faster
-            for (let i = 0; i < 16; i++) {
-              const tr = T.add(
-                T.rotl(T.add(ar, ripemd_f(rGroup, br, cr, dr), W[rr[i]], T.const(hbr)), sr[i]),
-                er
-              );
               ar = er;
               er = dr;
               dr = T.rotl(cr, 10);
@@ -577,7 +724,8 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
         counter.set(cnt);
         state.set(S);
       }
-    );
+    )
+    .use(digestFn());
   return mod;
 }
 
@@ -637,7 +785,7 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
               g = (7 * i) % 16;
               s = [6, 10, 15, 21];
             }
-            F = T.add(F, A, T.const(constants.MD5_K[i]), W[g]);
+            F = T.add(T.add(T.add(A, T.const(constants.MD5_K[i])), W[g]), F);
             A = D;
             D = C;
             C = B;
@@ -650,7 +798,8 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
         counter.set(cnt);
         state.set(S);
       }
-    );
+    )
+    .use(digestFn());
   return mod;
 }
 
@@ -663,43 +812,44 @@ function blakeFn<N extends UnsignedType, G = unknown>(
   MSG: Val<N, G>[],
   TBL?: Val<N, G>[]
 ) {
-  function G(aN: number, bN: number, cN: number, dN: number, x0N: number, x1N: number) {
-    let x = MSG[sigma[x0N]];
-    // blake1 only, but we cannot do this before this function, since same indice in sigma will
-    // happen multiple times (we cannot prexor MSG with TBL)
-    // Blake1 precomputes the companion constants in flattened G1/G2 order, so `TBL` stays
-    // indexed by the call position (`x0N` / `x1N`) rather than by the permuted message word.
-    if (TBL) x = T.xor(x, TBL[x0N]);
-    let x2 = MSG[sigma[x1N]];
-    if (TBL) x2 = T.xor(x2, TBL[x1N]);
-
-    // prettier-ignore
-    let a = V[aN], b = V[bN], c = V[cN], d = V[dN];
-    // G1
-    a = T.add(a, b, x);
-    d = T.rotr(T.xor(d, a), shifts[0]);
-    c = T.add(c, d);
-    b = T.rotr(T.xor(b, c), shifts[1]);
-    // G2
-    a = T.add(a, b, x2);
-    d = T.rotr(T.xor(d, a), shifts[2]);
-    c = T.add(c, d);
-    b = T.rotr(T.xor(b, c), shifts[3]);
-    ((V[aN] = a), (V[bN] = b), (V[cN] = c), (V[dN] = d));
-  }
-  // `sigma` is flattened as 16 consecutive word indices per round, so `j` walks one round in
-  // spec order: four column G calls followed by four diagonal G calls.
-  for (let i = 0, j = 0; i < rounds; i++) {
-    // columns
-    G(0, 4, 8, 12, j++, j++);
-    G(1, 5, 9, 13, j++, j++);
-    G(2, 6, 10, 14, j++, j++);
-    G(3, 7, 11, 15, j++, j++);
-    // diagonals
-    G(0, 5, 10, 15, j++, j++);
-    G(1, 6, 11, 12, j++, j++);
-    G(2, 7, 8, 13, j++, j++);
-    G(3, 4, 9, 14, j++, j++);
+  const word = (idx: number) => (TBL ? T.xor(MSG[sigma[idx]], TBL[idx]) : MSG[sigma[idx]]);
+  // 4-way stage-interleaved G executes all 4 independent columns (or diagonals) step-by-step for ILP.
+  const G4 = (cols: readonly [number, number, number, number][], j: number) => {
+    const a = cols.map(([ai]) => V[ai]);
+    const b = cols.map(([, bi]) => V[bi]);
+    const c = cols.map(([, , ci]) => V[ci]);
+    const d = cols.map(([, , , di]) => V[di]);
+    for (let k = 0; k < 4; k++) a[k] = T.add(T.add(a[k], b[k]), word(j + k * 2));
+    for (let k = 0; k < 4; k++) d[k] = T.rotr(T.xor(d[k], a[k]), shifts[0]);
+    for (let k = 0; k < 4; k++) c[k] = T.add(c[k], d[k]);
+    for (let k = 0; k < 4; k++) b[k] = T.rotr(T.xor(b[k], c[k]), shifts[1]);
+    for (let k = 0; k < 4; k++) a[k] = T.add(T.add(a[k], b[k]), word(j + k * 2 + 1));
+    for (let k = 0; k < 4; k++) d[k] = T.rotr(T.xor(d[k], a[k]), shifts[2]);
+    for (let k = 0; k < 4; k++) c[k] = T.add(c[k], d[k]);
+    for (let k = 0; k < 4; k++) b[k] = T.rotr(T.xor(b[k], c[k]), shifts[3]);
+    for (let k = 0; k < 4; k++) {
+      const [ai, bi, ci, di] = cols[k];
+      V[ai] = a[k];
+      V[bi] = b[k];
+      V[ci] = c[k];
+      V[di] = d[k];
+    }
+  };
+  const COLS: readonly [number, number, number, number][] = [
+    [0, 4, 8, 12],
+    [1, 5, 9, 13],
+    [2, 6, 10, 14],
+    [3, 7, 11, 15],
+  ];
+  const DIAGS: readonly [number, number, number, number][] = [
+    [0, 5, 10, 15],
+    [1, 6, 11, 12],
+    [2, 7, 8, 13],
+    [3, 4, 9, 14],
+  ];
+  for (let i = 0, j = 0; i < rounds; i++, j += 16) {
+    G4(COLS, j);
+    G4(DIAGS, j + 8);
   }
   return V;
 }
@@ -789,7 +939,8 @@ export function genBlake1<T extends UnsignedType>(
         counter.set(cnt);
         state.set(V);
       }
-    );
+    )
+    .use(digestFn());
   return mod;
 }
 
@@ -917,7 +1068,8 @@ export function genBlake2<T extends UnsignedType>(
         counter.set(cnt);
         state.set(V);
       }
-    );
+    )
+    .use(digestFn());
   return mod;
 }
 
