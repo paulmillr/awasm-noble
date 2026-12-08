@@ -4,7 +4,7 @@
  */
 import { type HashInstance } from './hashes-abstract.ts';
 import { hmac } from './hmac.ts';
-import { abytes, ahash, anumber, clean, type TArg, type TRet } from './utils.ts';
+import { abytes, ahash, anumber, clean } from './utils.ts';
 
 /**
  * HKDF-extract from spec. Less important part. `HKDF-Extract(IKM, salt) -> PRK`
@@ -22,11 +22,7 @@ import { abytes, ahash, anumber, clean, type TArg, type TRet } from './utils.ts'
  * extract(sha256, new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6]));
  * ```
  */
-export function extract(
-  hash: TArg<HashInstance<any>>,
-  ikm: TArg<Uint8Array>,
-  salt?: TArg<Uint8Array>
-): TRet<Uint8Array> {
+export function extract(hash: HashInstance<any>, ikm: Uint8Array, salt?: Uint8Array): Uint8Array {
   ahash(hash);
   // NOTE: some libraries treat zero-length array as 'not provided';
   // we don't, since we have undefined as 'not provided'
@@ -54,11 +50,11 @@ const EMPTY_BUFFER = /* @__PURE__ */ Uint8Array.of();
  *   selected hash. {@link Error}
  */
 export function expand(
-  hash: TArg<HashInstance<any>>,
-  prk: TArg<Uint8Array>,
-  info?: TArg<Uint8Array>,
+  hash: HashInstance<any>,
+  prk: Uint8Array,
+  info?: Uint8Array,
   length: number = 32
-): TRet<Uint8Array> {
+): Uint8Array {
   ahash(hash);
   anumber(length, 'length');
   abytes(prk, undefined, 'prk');
@@ -120,12 +116,12 @@ export function expand(
  * ```
  */
 export const hkdf = (
-  hash: TArg<HashInstance<any>>,
-  ikm: TArg<Uint8Array>,
-  salt: TArg<Uint8Array | undefined>,
-  info: TArg<Uint8Array | undefined>,
+  hash: HashInstance<any>,
+  ikm: Uint8Array,
+  salt: Uint8Array | undefined,
+  info: Uint8Array | undefined,
   length: number
-): TRet<Uint8Array> => {
+): Uint8Array => {
   anumber(length, 'length');
   return expand(hash, extract(hash, ikm, salt), info, length);
 };

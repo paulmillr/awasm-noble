@@ -25,7 +25,7 @@ const LICENSE_COMMENT = `/*!\n${LICENSE}\n*/\n`;
 const targetTypeImports = (ver: string) =>
   [
     `import type { OutputOpts, HashBatchOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', Stub as HashStub' : ''} } from '../../hashes-abstract.ts';`,
-    `import type { TArg, TRet, Asyncify, KDFInput } from '../../utils.ts';`,
+    `import type { Asyncify, KDFInput } from '../../utils.ts';`,
     `import type { BlakeOpts, Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
     `import type { Cipher, CipherDef, CipherFactory${ver === 'stub' ? ', CipherStub' : ''} } from '../../ciphers-abstract.ts';`,
     `import type { KDF, ScryptOpts, ArgonOpts } from '../../kdf.ts';`,
@@ -33,7 +33,7 @@ const targetTypeImports = (ver: string) =>
 const targetTypeExports = (ver: string) =>
   [
     `export type { OutputOpts, HashBatchOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', HashStub' : ''} };`,
-    `export type { TArg, TRet, Asyncify, KDFInput };`,
+    `export type { Asyncify, KDFInput };`,
     `export type { BlakeOpts, Blake2Opts, Blake3Opts };`,
     `export type { Cipher, CipherDef, CipherFactory${ver === 'stub' ? ', CipherStub' : ''} };`,
     `export type { KDF, ScryptOpts, ArgonOpts };`,
@@ -41,8 +41,8 @@ const targetTypeExports = (ver: string) =>
 // JSR slow-types requires explicit public annotations on generated wrappers too.
 // Keep the helper aliases local to generated files so public signatures stay readable.
 const TARGET_TYPE_HELPERS = [
-  `type MACOpts = { key: TArg<Uint8Array> } | TArg<Uint8Array>;`,
-  `type SecretBox = (key: TArg<Uint8Array>, nonce: TArg<Uint8Array>) => {`,
+  `type MACOpts = { key: Uint8Array } | Uint8Array;`,
+  `type SecretBox = (key: Uint8Array, nonce: Uint8Array) => {`,
   `  seal: Cipher['encrypt'];`,
   `  open: Cipher['decrypt'];`,
   `};`,
@@ -50,7 +50,7 @@ const TARGET_TYPE_HELPERS = [
 const HASH_BLAKE1 = new Set(['blake224', 'blake256', 'blake384', 'blake512']);
 const HASH_MAC = new Set(['poly1305', 'cmac', 'ghash', 'polyval']);
 const hashType = (name: string, stub = false) => {
-  const wrap = (opts: string) => `TRet<HashInstance<${opts}>${stub ? ` & HashStub<${opts}>` : ''}>`;
+  const wrap = (opts: string) => `HashInstance<${opts}>${stub ? ` & HashStub<${opts}>` : ''}`;
   if (HASH_BLAKE1.has(name)) return wrap('BlakeOpts');
   if (name === 'blake2s' || name === 'blake2b') return wrap('Blake2Opts');
   if (name === 'blake3') return wrap('Blake3Opts');
@@ -580,7 +580,7 @@ async function main() {
         }
         instanceAdd(
           name,
-          `export const ${name}: TRet<CipherFactory${ver === 'stub' ? ' & CipherStub' : ''}> = /* @__PURE__ */ ${instance};`
+          `export const ${name}: CipherFactory${ver === 'stub' ? ' & CipherStub' : ''} = /* @__PURE__ */ ${instance};`
         );
       }
       for (const name in GenericDefinitions) {
@@ -612,7 +612,7 @@ async function main() {
       instances.push(
         withDoc(
           'secretbox',
-          `export const secretbox: TRet<SecretBox> = (key: TArg<Uint8Array>, nonce: TArg<Uint8Array>) => {
+          `export const secretbox: SecretBox = (key: Uint8Array, nonce: Uint8Array) => {
   const xs = xsalsa20poly1305(key, nonce);
   return { seal: xs.encrypt, open: xs.decrypt };
 };`
@@ -635,7 +635,6 @@ ${Array.from(instances).join('\n')}`
     const runtimeSpecs = new Set<string>();
     imports.add(`import { toRuntime } from '@awasm/compiler/runtime.js';`);
     imports.add(`import type * as TYPES from '../types.ts';`);
-    imports.add(`import type { TRet } from '../../utils.ts';`);
     imports.add(`import typeMod from '../js/type_mod.js';`);
     const instances: string[] = [];
     for (const name in MODULES) {
@@ -643,7 +642,7 @@ ${Array.from(instances).join('\n')}`
       runtimeFns.add(fn);
       runtimeSpecs.add(`${name} as spec_${name}`);
       instances.push(
-        `export const ${name}: () => TRet<TYPES.${name.toUpperCase()}> = /* @__PURE__ */ toRuntime(typeMod, /* @__PURE__ */ ${fn}('${type}', /* @__PURE__ */ (() => spec_${name}.opts)()), /* @__PURE__ */ (() => spec_${name}.compilerOpts)());`
+        `export const ${name}: () => TYPES.${name.toUpperCase()} = /* @__PURE__ */ toRuntime(typeMod, /* @__PURE__ */ ${fn}('${type}', /* @__PURE__ */ (() => spec_${name}.opts)()), /* @__PURE__ */ (() => spec_${name}.compilerOpts)());`
       );
     }
     imports.add(`import { ${Array.from(runtimeFns).join(', ')} } from '../../modules/index.ts';`);

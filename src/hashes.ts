@@ -8,11 +8,11 @@ import { EMPTY_HASH_OPTS, type HashDef } from './hashes-abstract.ts';
 import { mkArgon2d, mkArgon2i, mkArgon2id, mkScrypt } from './kdf.ts';
 import type { Modules } from './modules/index.ts';
 import type * as TYPES from './targets/types.ts';
-import { abytes, anumber, isBytes, oidNist, u32, u8, type TArg, type TRet } from './utils.ts';
+import { abytes, anumber, isBytes, oidNist, u32, u8 } from './utils.ts';
 
 // Lazy-init Keccak round constants once per module instance (avoid JS->WASM crossing per hash).
 const keccakInited = /* @__PURE__ */ new WeakSet<object>();
-const initKeccak = (_batchPos: number, _maxBlocks: number, mod: TArg<TYPES.KECCAK24>) => {
+const initKeccak = (_batchPos: number, _maxBlocks: number, mod: TYPES.KECCAK24) => {
   if (!keccakInited.has(mod)) {
     mod.initKeccak();
     keccakInited.add(mod);
@@ -33,7 +33,7 @@ const B2B_IV_DEFAULT_U8 = /* @__PURE__ */ (() => {
 
 // FIPS 202 §6.1 appends SHA-3 suffix bits `01`; this byte-level wrapper uses `0x06`
 // so the shared Keccak padding path applies those domain bits before pad10*1.
-export const sha3_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const sha3_224: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x06,
   blockLen: 144,
   outputLen: 28,
@@ -42,7 +42,7 @@ export const sha3_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   oid: /* @__PURE__ */ oidNist(0x07),
   init: initKeccak,
 });
-export const sha3_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const sha3_256: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x06,
   blockLen: 136,
   outputLen: 32,
@@ -51,7 +51,7 @@ export const sha3_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   oid: /* @__PURE__ */ oidNist(0x08),
   init: initKeccak,
 });
-export const sha3_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const sha3_384: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x06,
   blockLen: 104,
   outputLen: 48,
@@ -60,7 +60,7 @@ export const sha3_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
   oid: /* @__PURE__ */ oidNist(0x09),
   init: initKeccak,
 });
-export const sha3_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const sha3_512: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x06,
   blockLen: 72,
   outputLen: 64,
@@ -72,7 +72,7 @@ export const sha3_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
 // Legacy Keccak keeps the original 0x01 domain suffix on Keccak-f[1600].
 // Unlike FIPS 202 SHA3-*, it does not use the SHA-3 0x06 suffix or expose
 // NIST hash OIDs here.
-export const keccak_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const keccak_224: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x01,
   blockLen: 144,
   outputLen: 28,
@@ -80,7 +80,7 @@ export const keccak_224: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   shortMaxLen: 142,
   init: initKeccak,
 });
-export const keccak_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const keccak_256: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x01,
   blockLen: 136,
   outputLen: 32,
@@ -88,7 +88,7 @@ export const keccak_256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   shortMaxLen: 134,
   init: initKeccak,
 });
-export const keccak_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const keccak_384: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x01,
   blockLen: 104,
   outputLen: 48,
@@ -96,7 +96,7 @@ export const keccak_384: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
   shortMaxLen: 102,
   init: initKeccak,
 });
-export const keccak_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const keccak_512: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x01,
   blockLen: 72,
   outputLen: 64,
@@ -107,7 +107,7 @@ export const keccak_512: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.
 // FIPS 202 §6.2: SHAKE128 uses the 1111 domain suffix.
 // It is `0x1f` in this byte-oriented padding path and stays XOF-capable; this
 // wrapper keeps a 16-byte library default while callers can request any dkLen.
-export const shake128: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const shake128: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x1f,
   blockLen: 168,
   outputLen: 16,
@@ -120,7 +120,7 @@ export const shake128: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
 // FIPS 202 §6.2: SHAKE256 uses the same 1111 domain suffix (`0x1f` here).
 // It stays XOF-capable; this wrapper keeps a 32-byte library default while
 // callers can request any dkLen.
-export const shake256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const shake256: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x1f,
   blockLen: 136,
   outputLen: 32,
@@ -133,7 +133,7 @@ export const shake256: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.fr
 // This keeps the SHAKE128 algorithm and OID from FIPS 202 Appendix C.
 // It chooses the 32-byte "NIST version" default while staying XOF-capable for
 // any requested dkLen.
-export const shake128_32: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const shake128_32: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x1f,
   blockLen: 168,
   outputLen: 32,
@@ -146,7 +146,7 @@ export const shake128_32: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object
 // This keeps the SHAKE256 algorithm and OID from FIPS 202 Appendix C.
 // It chooses the 64-byte "NIST version" default while staying XOF-capable for
 // any requested dkLen.
-export const shake256_64: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object.freeze({
+export const shake256_64: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freeze({
   suffix: 0x1f,
   blockLen: 136,
   outputLen: 64,
@@ -156,7 +156,7 @@ export const shake256_64: TRet<HashDef<TYPES.KECCAK24>> = /* @__PURE__ */ Object
   oid: /* @__PURE__ */ oidNist(0x0c),
   init: initKeccak,
 });
-export const sha256: TRet<HashDef<TYPES.SHA256>> = /* @__PURE__ */ Object.freeze({
+export const sha256: HashDef<TYPES.SHA256> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 32,
   shortMaxLen: 55,
@@ -168,7 +168,7 @@ export const sha256: TRet<HashDef<TYPES.SHA256>> = /* @__PURE__ */ Object.freeze
 // RFC 6234 §6.2: SHA-224 shares the SHA-256 compression core and eight-word state, but
 // exposes only the leftmost 224 bits, so this wrapper keeps 32-byte backend output blocks
 // while truncating the public digest to 28 bytes.
-export const sha224: TRet<HashDef<TYPES.SHA256>> = /* @__PURE__ */ Object.freeze({
+export const sha224: HashDef<TYPES.SHA256> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 28,
   outputBlockLen: 32,
@@ -178,7 +178,7 @@ export const sha224: TRet<HashDef<TYPES.SHA256>> = /* @__PURE__ */ Object.freeze
   },
 });
 
-export const sha512: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.freeze({
+export const sha512: HashDef<TYPES.SHA512> = /* @__PURE__ */ Object.freeze({
   blockLen: 128,
   outputLen: 64,
   outputBlockLen: 64,
@@ -191,7 +191,7 @@ export const sha512: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.freeze
 // RFC 4634 §6.4: SHA-384 shares the SHA-512 compression core and eight-word state, but
 // exposes only H(N)0..H(N)5, so this wrapper keeps 64-byte backend output blocks while
 // truncating the public digest to 48 bytes.
-export const sha384: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.freeze({
+export const sha384: HashDef<TYPES.SHA512> = /* @__PURE__ */ Object.freeze({
   blockLen: 128,
   outputLen: 48,
   outputBlockLen: 64,
@@ -202,7 +202,7 @@ export const sha384: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.freeze
 });
 // This variant uses the shared SHA-512 backend with the derived SHA-512/224 IV, so backend
 // output blocks stay 64 bytes while the public digest truncates to 28 bytes.
-export const sha512_224: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.freeze({
+export const sha512_224: HashDef<TYPES.SHA512> = /* @__PURE__ */ Object.freeze({
   blockLen: 128,
   outputLen: 28,
   outputBlockLen: 64,
@@ -213,7 +213,7 @@ export const sha512_224: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.fr
 });
 // This variant uses the shared SHA-512 backend with the derived SHA-512/256 IV, so backend
 // output blocks stay 64 bytes while the public digest truncates to 32 bytes.
-export const sha512_256: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.freeze({
+export const sha512_256: HashDef<TYPES.SHA512> = /* @__PURE__ */ Object.freeze({
   blockLen: 128,
   outputLen: 32,
   outputBlockLen: 64,
@@ -222,7 +222,7 @@ export const sha512_256: TRet<HashDef<TYPES.SHA512>> = /* @__PURE__ */ Object.fr
     mod.segments['state.state_chunks'][batchPos].set(constants.SHA512_256_IV_U8);
   },
 });
-export const sha1: TRet<HashDef<TYPES.SHA1>> = /* @__PURE__ */ Object.freeze({
+export const sha1: HashDef<TYPES.SHA1> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 20,
   shortMaxLen: 55,
@@ -230,7 +230,7 @@ export const sha1: TRet<HashDef<TYPES.SHA1>> = /* @__PURE__ */ Object.freeze({
     mod.segments['state.state_chunks'][batchPos].set(constants.SHA1_IV_U8);
   },
 });
-export const ripemd160: TRet<HashDef<TYPES.RIPEMD160>> = /* @__PURE__ */ Object.freeze({
+export const ripemd160: HashDef<TYPES.RIPEMD160> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 20,
   shortMaxLen: 55,
@@ -238,7 +238,7 @@ export const ripemd160: TRet<HashDef<TYPES.RIPEMD160>> = /* @__PURE__ */ Object.
     mod.segments['state.state_chunks'][batchPos].set(constants.RIPEMD160_IV_U8);
   },
 });
-export const md5: TRet<HashDef<TYPES.MD5>> = /* @__PURE__ */ Object.freeze({
+export const md5: HashDef<TYPES.MD5> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 16,
   shortMaxLen: 55,
@@ -250,10 +250,10 @@ export const md5: TRet<HashDef<TYPES.MD5>> = /* @__PURE__ */ Object.freeze({
 /** Blake1 options. Basically just "salt" */
 export type BlakeOpts = {
   /** Optional salt bytes mixed into the Blake1 initialization state. */
-  salt?: TArg<Uint8Array>;
+  salt?: Uint8Array;
 };
 
-function blake1Salt(batchPos: number, mod: TArg<TYPES.BLAKE256>, opts: TArg<BlakeOpts>) {
+function blake1Salt(batchPos: number, mod: TYPES.BLAKE256, opts: BlakeOpts) {
   if (opts.salt !== undefined) {
     const slt = opts.salt;
     const salt_chunks = mod.segments['state.salt_chunks'];
@@ -262,7 +262,7 @@ function blake1Salt(batchPos: number, mod: TArg<TYPES.BLAKE256>, opts: TArg<Blak
   }
 }
 
-export const blake256: TRet<HashDef<TYPES.BLAKE256, BlakeOpts>> = /* @__PURE__ */ Object.freeze({
+export const blake256: HashDef<TYPES.BLAKE256, BlakeOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 32,
   // SHA-3 proposal BLAKE v1.2 §2.1.1 / §2.1.3:
@@ -274,7 +274,7 @@ export const blake256: TRet<HashDef<TYPES.BLAKE256, BlakeOpts>> = /* @__PURE__ *
     blake1Salt(batchPos, mod, opts);
   },
 });
-export const blake224: TRet<HashDef<TYPES.BLAKE256, BlakeOpts>> = /* @__PURE__ */ Object.freeze({
+export const blake224: HashDef<TYPES.BLAKE256, BlakeOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   outputLen: 28,
   // SHA-3 proposal BLAKE v1.2 §2.3:
@@ -287,7 +287,7 @@ export const blake224: TRet<HashDef<TYPES.BLAKE256, BlakeOpts>> = /* @__PURE__ *
     blake1Salt(batchPos, mod, opts);
   },
 });
-export const blake384: TRet<HashDef<TYPES.BLAKE512, BlakeOpts>> = /* @__PURE__ */ Object.freeze({
+export const blake384: HashDef<TYPES.BLAKE512, BlakeOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 128,
   outputLen: 48,
   // SHA-3 proposal BLAKE v1.2 §2.4:
@@ -300,7 +300,7 @@ export const blake384: TRet<HashDef<TYPES.BLAKE512, BlakeOpts>> = /* @__PURE__ *
     blake1Salt(batchPos, mod, opts);
   },
 });
-export const blake512: TRet<HashDef<TYPES.BLAKE512, BlakeOpts>> = /* @__PURE__ */ Object.freeze({
+export const blake512: HashDef<TYPES.BLAKE512, BlakeOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 128,
   outputLen: 64,
   // SHA-3 proposal BLAKE v1.2 §2.2.1 / §2.2.3:
@@ -322,11 +322,11 @@ export type Blake2Opts = {
   /** Requested digest length in bytes. */
   dkLen?: number;
   /** Optional MAC key bytes for keyed BLAKE2 mode. */
-  key?: TArg<Uint8Array>;
+  key?: Uint8Array;
   /** Optional salt bytes mixed into the initialization state. */
-  salt?: TArg<Uint8Array>;
+  salt?: Uint8Array;
   /** Optional personalization bytes mixed into the initialization state. */
-  personalization?: TArg<Uint8Array>;
+  personalization?: Uint8Array;
 };
 
 function blake2Init(
@@ -334,8 +334,8 @@ function blake2Init(
   outputLen: number,
   maxBlocks: number,
   blockLen: number,
-  mod: TArg<TYPES.BLAKE2S>,
-  opts: TArg<Blake2Opts>
+  mod: TYPES.BLAKE2S,
+  opts: Blake2Opts
 ) {
   const length = Object.hasOwn(opts, 'dkLen') ? opts.dkLen : undefined;
   if (length !== undefined) anumber(length, 'opts.dkLen');
@@ -375,7 +375,7 @@ function blake2Init(
   return { blocks, outputLen: dkLen };
 }
 
-export const blake2s: TRet<HashDef<TYPES.BLAKE2S, Blake2Opts>> = /* @__PURE__ */ Object.freeze({
+export const blake2s: HashDef<TYPES.BLAKE2S, Blake2Opts> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   // RFC 7693 §4: the default named surface here is BLAKE2s-256 (nn = 32);
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
@@ -391,7 +391,7 @@ export const blake2s: TRet<HashDef<TYPES.BLAKE2S, Blake2Opts>> = /* @__PURE__ */
   },
 });
 
-export const blake2b: TRet<HashDef<TYPES.BLAKE2B, Blake2Opts>> = /* @__PURE__ */ Object.freeze({
+export const blake2b: HashDef<TYPES.BLAKE2B, Blake2Opts> = /* @__PURE__ */ Object.freeze({
   blockLen: 128,
   // RFC 7693 §4: the default named surface here is BLAKE2b-512 (nn = 64);
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
@@ -424,7 +424,7 @@ export type Blake3Opts = {
   /** Internal flag selecting the derive-key context initialization path. */
   _keyContext?: boolean;
 };
-const base: TRet<HashDef<TYPES.BLAKE3, Blake3Opts>> = /* @__PURE__ */ Object.freeze({
+const base: HashDef<TYPES.BLAKE3, Blake3Opts> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
   // BLAKE3's default hash is the 32-byte root chaining value, but XOF output repeats
   // the full 64-byte ROOT compression blocks, so outputBlockLen stays 64 while outputLen is 32.
@@ -467,7 +467,7 @@ const base: TRet<HashDef<TYPES.BLAKE3, Blake3Opts>> = /* @__PURE__ */ Object.fre
         throw new Error('wrong type for _keyContext');
       // BLAKE3 derive_key is two-stage: first hash the context under
       // DERIVE_KEY_CONTEXT, then use that 32-byte output as the key words for key material.
-      const derive = hash as (msg: Uint8Array, opts?: Blake3Opts) => TRet<Uint8Array>;
+      const derive = hash as (msg: Uint8Array, opts?: Blake3Opts) => Uint8Array;
       IV = derive(context as Uint8Array, { dkLen: 32, _keyContext: true });
       flags = constants.B3_Flags.DERIVE_KEY_MATERIAL;
     }
@@ -480,7 +480,7 @@ const base: TRet<HashDef<TYPES.BLAKE3, Blake3Opts>> = /* @__PURE__ */ Object.fre
     if (!mode) u32(mod.segments['state.flags_chunks'][batchPos])[0] = flags;
   },
 });
-export const blake3: TRet<HashDef<TYPES.BLAKE3, Blake3Opts>> = /* @__PURE__ */ Object.freeze({
+export const blake3: HashDef<TYPES.BLAKE3, Blake3Opts> = /* @__PURE__ */ Object.freeze({
   ...base,
   init(pos, max, mod, hash, opts = {}, last = false) {
     if (
@@ -499,14 +499,13 @@ export const blake3: TRet<HashDef<TYPES.BLAKE3, Blake3Opts>> = /* @__PURE__ */ O
 
 // MAC
 // Old API was key as second argument, so we just support that
-type MACOpts = { key: TArg<Uint8Array> } | TArg<Uint8Array>;
+type MACOpts = { key: Uint8Array } | Uint8Array;
 // Normalize both legacy mac(msg, key) and newer mac(msg, { key }) call shapes without cloning.
-const getMacKey = (opts: TArg<MACOpts>): TRet<Uint8Array> =>
-  (isBytes(opts) ? opts : opts.key) as TRet<Uint8Array>;
+const getMacKey = (opts: MACOpts): Uint8Array => (isBytes(opts) ? opts : opts.key) as Uint8Array;
 
 // RFC 8439 §2.5: Poly1305 consumes a fresh 32-byte one-time key per message.
 // It emits a 16-byte tag over 16-byte blocks.
-export const poly1305: TRet<HashDef<TYPES.POLY1305, MACOpts>> = /* @__PURE__ */ Object.freeze({
+export const poly1305: HashDef<TYPES.POLY1305, MACOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 16,
   outputLen: 16,
   init(_batchPos, _maxBlocks, mod, _hash, opts) {
@@ -522,7 +521,7 @@ export const poly1305: TRet<HashDef<TYPES.POLY1305, MACOpts>> = /* @__PURE__ */ 
 // RFC 4493 §2.4 / FIPS 197-upd1 §3.1:
 // AES-CMAC uses AES's 16-byte block size and fixed 16-byte tag, while this
 // wrapper accepts AES-128/192/256 keys.
-export const cmac: TRet<HashDef<TYPES.CMAC, MACOpts>> = /* @__PURE__ */ Object.freeze({
+export const cmac: HashDef<TYPES.CMAC, MACOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 16,
   outputLen: 16,
   init(_batchPos, _maxBlocks, mod, _hash, opts) {
@@ -541,7 +540,7 @@ export const cmac: TRet<HashDef<TYPES.CMAC, MACOpts>> = /* @__PURE__ */ Object.f
 
 // NIST SP 800-38D §6.4 / §7.1:
 // raw GHASH takes the 16-byte hash subkey H = CIPH_K(0^128), not the AES key K.
-export const ghash: TRet<HashDef<TYPES.GHASH, MACOpts>> = /* @__PURE__ */ Object.freeze({
+export const ghash: HashDef<TYPES.GHASH, MACOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 16,
   outputLen: 16,
   init(_batchPos, _maxBlocks, mod, _hash, opts) {
@@ -556,7 +555,7 @@ export const ghash: TRet<HashDef<TYPES.GHASH, MACOpts>> = /* @__PURE__ */ Object
 // RFC 8452 §3 / Appendix A:
 // raw POLYVAL takes a 16-byte field element H and shares the GHASH core via
 // the reversed byte/bit convention.
-export const polyval: TRet<HashDef<TYPES.POLYVAL, MACOpts>> = /* @__PURE__ */ Object.freeze({
+export const polyval: HashDef<TYPES.POLYVAL, MACOpts> = /* @__PURE__ */ Object.freeze({
   blockLen: 16,
   outputLen: 16,
   init(_batchPos, _maxBlocks, mod, _hash, opts) {

@@ -16,8 +16,6 @@ import {
   type AsyncRunOpts,
   type AsyncSetup,
   type Asyncify,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 
 export type HashMod = {
@@ -102,7 +100,7 @@ export type HashDef<Mod extends HashMod, Opts = undefined> = {
   /** Whether the hash supports variable-length XOF output. */
   canXOF?: boolean;
   /** Optional ASN.1 object identifier for fixed-output hash variants. */
-  oid?: TRet<Uint8Array>;
+  oid?: Uint8Array;
   /**
    * Initialize state and optionally override block count or effective output length.
    * @param batchPos - batch slot being initialized.
@@ -133,7 +131,7 @@ Since we finally can do zero-alloc hashes, we should expose nice zero-alloc API 
 /** Shared output-buffer options for one-shot and streaming hash APIs. */
 export type OutputOpts = {
   /** Optional destination buffer to write the digest or XOF output into. */
-  out?: TArg<Uint8Array>;
+  out?: Uint8Array;
   /** Starting offset inside {@link out}. */
   outPos?: number;
   /** Requested digest length in bytes. */
@@ -145,28 +143,28 @@ export type HashBatchOpts = OutputOpts & {
    * Opaque state from `create().exportState()`.
    * The only supported use is passing it back to the same hash, platform, and library version.
    */
-  prefixState?: TArg<HashState>;
+  prefixState?: HashState;
 };
 /** Options accepted by `parallel`, including caller-owned per-lane output views. */
 export type HashParallelOpts = Omit<OutputOpts, 'out'> & {
   /** Optional flat output buffer or one exact-size destination view per input lane. */
-  out?: TArg<Uint8Array | Uint8Array[]>;
+  out?: Uint8Array | Uint8Array[];
   /**
    * Opaque state from `create().exportState()`.
    * The only supported use is passing it back to the same hash, platform, and library version.
    */
-  prefixState?: TArg<HashState>;
+  prefixState?: HashState;
 };
 type ParallelOutput = {
   dkLen: number;
-  out: TRet<Uint8Array>[];
+  out: Uint8Array[];
 };
 const checkParallelOutput = <Opts>(
-  opts: TArg<Opts & HashParallelOpts>,
+  opts: Opts & HashParallelOpts,
   count: number,
   outputLen: number,
   canXOF?: boolean
-): TRet<ParallelOutput> => {
+): ParallelOutput => {
   const raw = (isBytes(opts) ? {} : opts || {}) as HashParallelOpts;
   const length = Object.hasOwn(raw, 'dkLen') ? raw.dkLen : undefined;
   if (length !== undefined) anumber(length, 'opts.dkLen');
@@ -180,19 +178,19 @@ const checkParallelOutput = <Opts>(
     if (raw.out.length !== count)
       throw new RangeError('output array length must match messages length');
     for (let i = 0; i < count; i++) abytes(raw.out[i], dkLen, 'output');
-    return { dkLen, out: raw.out as TRet<Uint8Array>[] } as TRet<ParallelOutput>;
+    return { dkLen, out: raw.out as Uint8Array[] } as ParallelOutput;
   }
   if (raw.out !== undefined) abytes(raw.out, undefined, 'output');
   const out = raw.out || new Uint8Array(dkLen * count);
   const outPos = (raw.outPos === undefined ? 0 : raw.outPos) | 0;
   if (outPos < 0 || outPos + dkLen * count > out.length)
     throw new RangeError('out/outPos too small');
-  const slices: TRet<Uint8Array>[] = [];
+  const slices: Uint8Array[] = [];
   for (let i = 0; i < count; i++) {
     const pos = outPos + i * dkLen;
-    slices.push(out.subarray(pos, pos + dkLen) as TRet<Uint8Array>);
+    slices.push(out.subarray(pos, pos + dkLen));
   }
-  return { dkLen, out: slices } as TRet<ParallelOutput>;
+  return { dkLen, out: slices } as ParallelOutput;
 };
 
 type CreateOutputOpts = Pick<OutputOpts, 'dkLen'>;
@@ -218,14 +216,14 @@ export type HashStream<Opts> = {
   /** Whether this stream supports variable-length XOF output via xof()/xofInto(). */
   canXOF: boolean;
   /** Absorb more message bytes into the stream and return the same stream. */
-  update(msg: TArg<Uint8Array>): HashStream<Opts>; // this, but without weird recursive types
+  update(msg: Uint8Array): HashStream<Opts>; // this, but without weird recursive types
   // finish(): void;
   /**
    * Finalize the stream and return the digest bytes.
    * @param opts - optional {@link OutputOpts} controlling digest length or destination buffer.
    * @returns Digest bytes.
    */
-  digest(opts?: OutputOpts): TRet<Uint8Array>;
+  digest(opts?: OutputOpts): Uint8Array;
   /** Wipe internal state and make the stream unusable. */
   destroy(): void;
   /**
@@ -234,7 +232,7 @@ export type HashStream<Opts> = {
    * @param opts - optional {@link OutputOpts} controlling output length or destination buffer.
    * @returns XOF output bytes.
    */
-  xof(bytes: number, opts?: OutputOpts): TRet<Uint8Array>;
+  xof(bytes: number, opts?: OutputOpts): Uint8Array;
   // clone
   /** Copy the current stream state into another stream or a freshly created clone target. */
   _cloneInto(to?: HashStream<Opts>): HashStream<Opts>;
@@ -244,39 +242,37 @@ export type HashStream<Opts> = {
    * Export an opaque state that can be reused as `prefixState` by this exact hash/platform/version.
    * Callers must eventually pass it to `hash.cleanState(state)`.
    */
-  exportState(): TRet<HashState>;
+  exportState(): HashState;
   // Fixed-size in-place digest: writes only the digest prefix and returns nothing.
   /**
    * Finalize the stream and write the fixed-size digest into `buf`.
    * @param buf - destination buffer for the digest bytes.
    */
-  digestInto(buf: TArg<Uint8Array>): void;
+  digestInto(buf: Uint8Array): void;
   // Variable-size XOF output: fills the whole destination buffer and returns it back.
   /**
    * Finalize the stream and fill `buf` with XOF output.
    * @param buf - destination buffer for XOF output.
    * @returns The filled destination buffer.
    */
-  xofInto(buf: TArg<Uint8Array>): TRet<Uint8Array>;
+  xofInto(buf: Uint8Array): Uint8Array;
 };
 
 type MergeOpts<Opts, Out> = [Opts] extends [undefined] ? Out : Opts & Out;
 
 /** One-shot hash helper plus streaming constructor and metadata. */
 export type HashInstance<Opts> = Asyncify<
-  (msg: TArg<Uint8Array>, opts?: MergeOpts<Opts, OutputOpts>) => TRet<Uint8Array>
+  (msg: Uint8Array, opts?: MergeOpts<Opts, OutputOpts>) => Uint8Array
 > & {
   // process multiple messages without concatBytes
-  chunks: Asyncify<
-    (chunks: TArg<Uint8Array[]>, opts?: MergeOpts<Opts, HashBatchOpts>) => TRet<Uint8Array>
-  >;
+  chunks: Asyncify<(chunks: Uint8Array[], opts?: MergeOpts<Opts, HashBatchOpts>) => Uint8Array>;
   parallel: Asyncify<
-    (chunks: TArg<Uint8Array[]>, opts?: MergeOpts<Opts, HashParallelOpts>) => TRet<Uint8Array[]>
+    (chunks: Uint8Array[], opts?: MergeOpts<Opts, HashParallelOpts>) => Uint8Array[]
   >;
   // create() feeds initHash(), so dkLen must be valid before update().
   create: (opts?: CreateOpts<Opts>) => HashStream<Opts>;
   /** Wipe and invalidate an opaque state returned by `create().exportState()`. */
-  cleanState: (state: TArg<HashState>) => void;
+  cleanState: (state: HashState) => void;
   getPlatform: () => string | undefined;
   getDefinition: () => HashDef<any, any>;
   isSupported?: () => boolean | Promise<boolean>;
@@ -284,7 +280,7 @@ export type HashInstance<Opts> = Asyncify<
   outputLen: number;
   // Whether this hash surface supports variable-length XOF output.
   canXOF: boolean;
-  oid?: TRet<Uint8Array>;
+  oid?: Uint8Array;
 };
 
 const BRAND = /* @__PURE__ */ Symbol('hash_impl_brand');
@@ -312,38 +308,29 @@ function isBranded(x: unknown): x is object {
 // Universal generic wrapper
 export function mkHash<Mod extends HashMod, Opts>(
   modFn: () => Mod,
-  def_: TArg<HashDef<Mod, Opts>>,
+  def_: HashDef<Mod, Opts>,
   platform?: string
-): TRet<HashInstance<Opts>> {
+): HashInstance<Opts> {
   const def = def_ as HashDef<Mod, Opts>;
   const { outputLen, blockLen, suffix = 0, init, canXOF, oid } = def;
   const outBlockLen = def.outputBlockLen ? def.outputBlockLen : def.outputLen;
-  let hashImpl: (
-    msg: TArg<Uint8Array>,
-    opts?: TArg<MergeOpts<Opts, OutputOpts>>
-  ) => TRet<Uint8Array>;
+  let hashImpl: (msg: Uint8Array, opts?: MergeOpts<Opts, OutputOpts>) => Uint8Array;
   let hashAsyncImpl: (
-    msg: TArg<Uint8Array>,
-    opts?: TArg<MergeOpts<Opts, OutputOpts> & AsyncRunOpts>
-  ) => Promise<TRet<Uint8Array>>;
-  let chunksImpl: (
-    parts: TArg<Uint8Array[]>,
-    opts?: TArg<Opts & HashBatchOpts>
-  ) => TRet<Uint8Array>;
+    msg: Uint8Array,
+    opts?: MergeOpts<Opts, OutputOpts> & AsyncRunOpts
+  ) => Promise<Uint8Array>;
+  let chunksImpl: (parts: Uint8Array[], opts?: Opts & HashBatchOpts) => Uint8Array;
   let chunksAsyncImpl: (
-    parts: TArg<Uint8Array[]>,
-    opts?: TArg<Opts & HashBatchOpts & AsyncRunOpts>
-  ) => Promise<TRet<Uint8Array>>;
-  let parallelImpl: (
-    chunks: TArg<Uint8Array[]>,
-    opts?: TArg<Opts & HashParallelOpts>
-  ) => TRet<Uint8Array[]>;
+    parts: Uint8Array[],
+    opts?: Opts & HashBatchOpts & AsyncRunOpts
+  ) => Promise<Uint8Array>;
+  let parallelImpl: (chunks: Uint8Array[], opts?: Opts & HashParallelOpts) => Uint8Array[];
   let parallelAsyncImpl: (
-    chunks: TArg<Uint8Array[]>,
-    opts?: TArg<Opts & HashParallelOpts & AsyncRunOpts>
-  ) => Promise<TRet<Uint8Array[]>>;
-  let createImpl: (opts?: TArg<CreateOpts<Opts>>) => TRet<HashStream<Opts>>;
-  let cleanStateImpl: (state: TArg<HashState>) => void;
+    chunks: Uint8Array[],
+    opts?: Opts & HashParallelOpts & AsyncRunOpts
+  ) => Promise<Uint8Array[]>;
+  let createImpl: (opts?: CreateOpts<Opts>) => HashStream<Opts>;
+  let cleanStateImpl: (state: HashState) => void;
   let pbkdf2ChunkImpl: Pbkdf2FastFn | undefined;
   let inited = false;
   function lazyInit() {
@@ -412,7 +399,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         throw error;
       }
     }
-    function initHash(opts: TArg<MergeOpts<Opts, OutputOpts>>, last = false) {
+    function initHash(opts: MergeOpts<Opts, OutputOpts>, last = false) {
       const rawOpts = opts as MergeOpts<Opts, OutputOpts>;
       const length = Object.hasOwn(rawOpts, 'dkLen') ? rawOpts.dkLen : undefined;
       let blocks = 0;
@@ -431,7 +418,7 @@ export function mkHash<Mod extends HashMod, Opts>(
       return { blocks, outputLen: streamOutputLen };
     }
     //  reset(0, 1);
-    function processMessage(msg: TArg<Uint8Array>, blocks: number) {
+    function processMessage(msg: Uint8Array, blocks: number) {
       // Preloaded blocks from init(): e.g., keyed BLAKE2 writes key||zeros into BUFFER
       // Invariant: these are full blocks, already in BUFFER, and must *not* be treated as 'last'.
       if (blocks > 0) {
@@ -462,11 +449,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         pos += take;
       } while (pos < msg.length); // no extra final take=0 pass
     }
-    function processMessages(
-      parts: TArg<Uint8Array[]>,
-      blocks: number,
-      prefix?: TArg<PrefixState>
-    ) {
+    function processMessages(parts: Uint8Array[], blocks: number, prefix?: PrefixState) {
       // TODO: cleanup, garbage.
       const cap = (chunks * blockLen) | 0; // max bytes per batch
       // total length to keep isLast identical to single-buffer path
@@ -523,19 +506,19 @@ export function mkHash<Mod extends HashMod, Opts>(
     }
     // same as processMessage but with chunkPos.
     function processMessageParallel(
-      msg: TArg<Uint8Array[]>,
+      msg: Uint8Array[],
       chunkPos: number,
       chunkLen: number,
       blocks: number,
       maxBlocks: number,
-      prefix?: TArg<PrefixState>
+      prefix?: PrefixState
     ) {
       const chunks = maxBlocks - 2;
       if (chunks < 1) throw new Error('wrong chunks');
       const prefixLen = prefix ? prefix.buf.length : 0;
       const msgLen = msg[chunkPos].length;
       const totalLen = prefixLen + msgLen;
-      const copyLane = (dst: number, lane: TArg<Uint8Array>, pos: number, take: number) => {
+      const copyLane = (dst: number, lane: Uint8Array, pos: number, take: number) => {
         let written = 0;
         if (prefix && pos < prefixLen) {
           const n = Math.min(take, prefixLen - pos);
@@ -588,10 +571,10 @@ export function mkHash<Mod extends HashMod, Opts>(
     }
 
     function checkOutputOpts(
-      o = {} as TArg<OutputOpts>,
+      o = {} as OutputOpts,
       bytes?: number,
       defaultLen: number = outputLen
-    ): TRet<{ dkLen: number; out: TRet<Uint8Array>; outPos: number }> {
+    ): { dkLen: number; out: Uint8Array; outPos: number } {
       const raw = o as OutputOpts;
       const length = Object.hasOwn(raw, 'dkLen') ? raw.dkLen : undefined;
       if (length !== undefined) anumber(length, 'opts.dkLen');
@@ -606,16 +589,16 @@ export function mkHash<Mod extends HashMod, Opts>(
       const out = raw.out || new Uint8Array(dkLen);
       const outPos = (raw.outPos === undefined ? 0 : raw.outPos) | 0;
       if (outPos < 0 || outPos + dkLen > out.length) throw new RangeError('out/outPos too small');
-      return { dkLen, out: out as TRet<Uint8Array>, outPos } as TRet<{
+      return { dkLen, out: out as Uint8Array, outPos } as {
         dkLen: number;
-        out: TRet<Uint8Array>;
+        out: Uint8Array;
         outPos: number;
-      }>;
+      };
     }
     function processOutput(
-      o = {} as TArg<OutputOpts>,
-      checked: TArg<ReturnType<typeof checkOutputOpts>> = checkOutputOpts(o)
-    ): TRet<{ maxWritten: number; out: TRet<Uint8Array> }> {
+      o = {} as OutputOpts,
+      checked: ReturnType<typeof checkOutputOpts> = checkOutputOpts(o)
+    ): { maxWritten: number; out: Uint8Array } {
       const { dkLen, out, outPos } = checked as ReturnType<typeof checkOutputOpts>;
       const batch = chunks | 0;
       const blocksTotal = ((dkLen + outBlockLen - 1) / outBlockLen) | 0; // ceil div
@@ -635,14 +618,14 @@ export function mkHash<Mod extends HashMod, Opts>(
         blocksLeft -= takeBlocks;
       }
       // NOTE: it would be nice to return slices subarray here, but it is not free!
-      return { maxWritten, out } as TRet<{ maxWritten: number; out: TRet<Uint8Array> }>;
+      return { maxWritten, out } as { maxWritten: number; out: Uint8Array };
     }
     function processOutputParallel(
       chunkLen: number,
       maxOutBlocks: number,
-      checked: TArg<ParallelOutput>,
+      checked: ParallelOutput,
       outOffset: number
-    ): TRet<{ out: TRet<Uint8Array>[]; maxWritten: number }> {
+    ): { out: Uint8Array[]; maxWritten: number } {
       const chunks = maxOutBlocks;
       const { dkLen, out } = checked as ParallelOutput;
       let maxWritten = 0;
@@ -667,9 +650,9 @@ export function mkHash<Mod extends HashMod, Opts>(
         blocksLeft -= takeBlocks;
       }
       // NOTE: it would be nice to return slices subarray here, but it is not free!
-      return { out, maxWritten } as TRet<{ out: TRet<Uint8Array>[]; maxWritten: number }>;
+      return { out, maxWritten } as { out: Uint8Array[]; maxWritten: number };
     }
-    const stateBytes = (state: TArg<HashState>) => {
+    const stateBytes = (state: HashState) => {
       if (!isBytes(state)) throw new Error('prefixState is not from this hash');
       if (state.length < STATE.length) throw new Error('prefixState is too short');
       // Byte-state backends serialize only `state || partialBlock`; a full block must be flushed.
@@ -677,7 +660,7 @@ export function mkHash<Mod extends HashMod, Opts>(
       if (!prefixStates.has(state)) throw new Error('prefixState is not from this hash');
       return state;
     };
-    const prefixState = (opts = {} as TArg<Opts & (HashBatchOpts | HashParallelOpts)>) => {
+    const prefixState = (opts = {} as Opts & (HashBatchOpts | HashParallelOpts)) => {
       const raw = opts as Opts & (HashBatchOpts | HashParallelOpts);
       if (raw.prefixState === undefined) return;
       const state = stateBytes(raw.prefixState);
@@ -770,7 +753,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         this.pos = outBlockLen;
         return blocks * blockLen;
       }
-      digest(opts: OutputOpts = {}): TRet<Uint8Array> {
+      digest(opts: OutputOpts = {}): Uint8Array {
         if (this.destroyed) throw new Error('Hash instance has been destroyed');
         const outChecked = checkOutputOpts(opts, undefined, this.outputLen);
         this.finish();
@@ -789,7 +772,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         this.state.fill(0);
         this.buf.fill(0);
       }
-      xof(bytes: number, opts: OutputOpts = {}): TRet<Uint8Array> {
+      xof(bytes: number, opts: OutputOpts = {}): Uint8Array {
         if (!canXOF) throw new Error('XOF is not possible for this instance');
         if (this.destroyed) throw new Error('Hash instance has been destroyed');
         const outChecked = checkOutputOpts(opts, bytes);
@@ -833,7 +816,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           );
         this.digest({ out: buf.subarray(0, this.outputLen), dkLen: this.outputLen });
       }
-      xofInto(buf: Uint8Array): TRet<Uint8Array> {
+      xofInto(buf: Uint8Array): Uint8Array {
         return this.xof(buf.length, { out: buf });
       }
       /**
@@ -871,7 +854,7 @@ export function mkHash<Mod extends HashMod, Opts>(
       clone(): this {
         return this._cloneInto();
       }
-      exportState(): TRet<HashState> {
+      exportState(): HashState {
         if (this.destroyed) throw new Error('Hash instance has been destroyed');
         if (this.finished) throw new Error('Hash#digest() has already been called');
         // update() keeps one full tail block unprocessed for finalization; export must absorb it
@@ -890,10 +873,10 @@ export function mkHash<Mod extends HashMod, Opts>(
         out.set(this.state);
         if (this.pos) out.set(this.buf.subarray(0, this.pos), this.state.length);
         prefixStates.add(out);
-        return out as unknown as TRet<HashState>;
+        return out as unknown as HashState;
       }
     }
-    const hashSync = (msg: TArg<Uint8Array>, opts?: MergeOpts<Opts, OutputOpts>) => {
+    const hashSync = (msg: Uint8Array, opts?: MergeOpts<Opts, OutputOpts>) => {
       abytes(msg);
       if (opts === undefined && outputBlocks <= Math.min(chunks, maxOutBlocks)) {
         const out = new Uint8Array(outputLen);
@@ -933,7 +916,7 @@ export function mkHash<Mod extends HashMod, Opts>(
       reset(0, 1, maxWritten, outBlockLen, maxOutBlocks);
       return res;
     };
-    const chunksSync = (parts: TArg<Uint8Array[]>, opts = {} as Opts & HashBatchOpts) => {
+    const chunksSync = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) => {
       if (!Array.isArray(parts)) throw new Error('expected array of messages');
       let total = 0;
       for (const p of parts) {
@@ -955,7 +938,7 @@ export function mkHash<Mod extends HashMod, Opts>(
       reset(0, 1, maxWritten, outBlockLen, maxOutBlocks);
       return res;
     };
-    const parallelSync = (chunks: TArg<Uint8Array[]>, opts = {} as Opts & HashParallelOpts) => {
+    const parallelSync = (chunks: Uint8Array[], opts = {} as Opts & HashParallelOpts) => {
       if (!Array.isArray(chunks)) throw new Error('expected array of messages');
       const prefix = prefixState(opts);
       if (prefix && chunks.length === 0)
@@ -1000,9 +983,9 @@ export function mkHash<Mod extends HashMod, Opts>(
       return outChecked.out;
     };
     const setupTick = (
-      setup: TArg<AsyncSetup & { isAsync?: boolean }>,
+      setup: AsyncSetup & { isAsync?: boolean },
       total: number,
-      opts?: TArg<AsyncRunOpts>
+      opts?: AsyncRunOpts
     ) => {
       const rawSetup = setup as AsyncSetup & { isAsync?: boolean };
       const rawOpts = opts as AsyncRunOpts | undefined;
@@ -1018,8 +1001,8 @@ export function mkHash<Mod extends HashMod, Opts>(
           });
     };
     const hashRun = mkAsync(function* (
-      setup: TArg<AsyncSetup>,
-      msg: TArg<Uint8Array>,
+      setup: AsyncSetup,
+      msg: Uint8Array,
       opts = {} as MergeOpts<Opts, OutputOpts> & AsyncRunOpts
     ) {
       const setupMode = setup as AsyncSetup & { isAsync?: boolean };
@@ -1030,8 +1013,8 @@ export function mkHash<Mod extends HashMod, Opts>(
       return out;
     });
     const chunksRun = mkAsync(function* (
-      setup: TArg<AsyncSetup>,
-      parts: TArg<Uint8Array[]>,
+      setup: AsyncSetup,
+      parts: Uint8Array[],
       opts = {} as Opts & HashBatchOpts & AsyncRunOpts
     ) {
       const setupMode = setup as AsyncSetup & { isAsync?: boolean };
@@ -1044,8 +1027,8 @@ export function mkHash<Mod extends HashMod, Opts>(
       return out;
     });
     const parallelRun = mkAsync(function* (
-      setup: TArg<AsyncSetup>,
-      parts: TArg<Uint8Array[]>,
+      setup: AsyncSetup,
+      parts: Uint8Array[],
       opts = {} as Opts & HashParallelOpts & AsyncRunOpts
     ) {
       const setupMode = setup as AsyncSetup & { isAsync?: boolean };
@@ -1067,43 +1050,43 @@ export function mkHash<Mod extends HashMod, Opts>(
               const out = new Uint8Array(outputLen);
               for (let i = 0; i < outputLen; i++) out[i] = BUFFER[i];
               for (let i = 0; i < wipeWords32; i++) BUF32[i] = 0;
-              return out as TRet<Uint8Array>;
+              return out as Uint8Array;
             }
           }
           return hashSync(msg, opts as MergeOpts<Opts, OutputOpts>);
         }
       : (msg, opts) => hashSync(msg, opts as MergeOpts<Opts, OutputOpts>);
-    hashAsyncImpl = async (msg, opts?: TArg<MergeOpts<Opts, OutputOpts> & AsyncRunOpts>) => {
+    hashAsyncImpl = async (msg, opts?: MergeOpts<Opts, OutputOpts> & AsyncRunOpts) => {
       const rawOpts = (opts || {}) as MergeOpts<Opts, OutputOpts> & AsyncRunOpts;
       return hashRun.async(msg, rawOpts);
     };
-    chunksImpl = (parts: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashBatchOpts>) =>
+    chunksImpl = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) =>
       chunksSync(parts, opts as Opts & HashBatchOpts);
-    chunksAsyncImpl = async (
-      parts: TArg<Uint8Array[]>,
-      opts?: TArg<Opts & HashBatchOpts & AsyncRunOpts>
-    ) => {
+    chunksAsyncImpl = async (parts: Uint8Array[], opts?: Opts & HashBatchOpts & AsyncRunOpts) => {
       const rawOpts = (opts || {}) as Opts & HashBatchOpts & AsyncRunOpts;
       return chunksRun.async(parts, rawOpts);
     };
-    parallelImpl = (parts: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashParallelOpts>) =>
+    parallelImpl = (parts: Uint8Array[], opts = {} as Opts & HashParallelOpts) =>
       parallelSync(parts, opts as Opts & HashParallelOpts);
     parallelAsyncImpl = async (
-      parts: TArg<Uint8Array[]>,
-      opts?: TArg<Opts & HashParallelOpts & AsyncRunOpts>
+      parts: Uint8Array[],
+      opts?: Opts & HashParallelOpts & AsyncRunOpts
     ) => {
       const rawOpts = (opts || {}) as Opts & HashParallelOpts & AsyncRunOpts;
       return parallelRun.async(parts, rawOpts);
     };
-    createImpl = (opts = {} as TArg<CreateOpts<Opts>>) => {
+    createImpl = (opts = {} as CreateOpts<Opts>) => {
       const rawOpts = opts as CreateOpts<Opts>;
       reset(0, 1, 0, outBlockLen, maxOutBlocks);
       const { blocks, outputLen } = initHash(rawOpts);
-      return new StreamHash({ ...rawOpts, streamBufLen: blockLen, blocks, outputLen }) as TRet<
-        HashStream<Opts>
-      >;
+      return new StreamHash({
+        ...rawOpts,
+        streamBufLen: blockLen,
+        blocks,
+        outputLen,
+      }) as HashStream<Opts>;
     };
-    cleanStateImpl = (state: TArg<HashState>) => {
+    cleanStateImpl = (state: HashState) => {
       const bytes = stateBytes(state);
       clean(bytes);
       prefixStates.delete(bytes);
@@ -1142,27 +1125,27 @@ export function mkHash<Mod extends HashMod, Opts>(
     lazyInit();
     return cleanStateImpl(state);
   };
-  const hash = ((msg, opts: TArg<MergeOpts<Opts, OutputOpts>> | undefined = undefined) =>
-    hashImpl(msg, opts as TArg<MergeOpts<Opts, OutputOpts>>)) as TRet<HashInstance<Opts>>;
-  const chunksFn = (parts: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashBatchOpts>) =>
+  const hash = ((msg, opts: MergeOpts<Opts, OutputOpts> | undefined = undefined) =>
+    hashImpl(msg, opts as MergeOpts<Opts, OutputOpts>)) as HashInstance<Opts>;
+  const chunksFn = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) =>
     chunksImpl(parts, opts);
   Object.assign(chunksFn, {
-    async: (parts: TArg<Uint8Array[]>, opts?: TArg<Opts & HashBatchOpts & AsyncRunOpts>) =>
+    async: (parts: Uint8Array[], opts?: Opts & HashBatchOpts & AsyncRunOpts) =>
       chunksAsyncImpl(parts, opts),
   });
-  const parallel = (chunks: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashParallelOpts>) =>
+  const parallel = (chunks: Uint8Array[], opts = {} as Opts & HashParallelOpts) =>
     parallelImpl(chunks, opts);
   Object.assign(parallel, {
-    async: (chunks: TArg<Uint8Array[]>, opts?: TArg<Opts & HashParallelOpts & AsyncRunOpts>) =>
+    async: (chunks: Uint8Array[], opts?: Opts & HashParallelOpts & AsyncRunOpts) =>
       parallelAsyncImpl(chunks, opts),
   });
   Object.assign(hash, {
-    async: (msg: TArg<Uint8Array>, opts?: TArg<Opts & OutputOpts & AsyncRunOpts>) =>
-      hashAsyncImpl(msg, opts as TArg<MergeOpts<Opts, OutputOpts> & AsyncRunOpts> | undefined),
+    async: (msg: Uint8Array, opts?: Opts & OutputOpts & AsyncRunOpts) =>
+      hashAsyncImpl(msg, opts as (MergeOpts<Opts, OutputOpts> & AsyncRunOpts) | undefined),
     chunks: chunksFn,
     parallel,
     create: (opts = {} as CreateOpts<Opts>) => createImpl(opts),
-    cleanState: (state: TArg<HashState>) => cleanStateImpl(state),
+    cleanState: (state: HashState) => cleanStateImpl(state),
     getPlatform: () => platform,
     getDefinition: () => def,
     canXOF: !!canXOF,
@@ -1176,31 +1159,31 @@ export function mkHash<Mod extends HashMod, Opts>(
     if (!inited) lazyInit();
     return pbkdf2ChunkImpl;
   });
-  return Object.freeze(hash) as TRet<HashInstance<Opts>>;
+  return Object.freeze(hash) as HashInstance<Opts>;
 }
 
 type NobleHashStream = {
   blockLen: number;
   outputLen: number;
   canXOF?: boolean;
-  update(msg: TArg<Uint8Array>): NobleHashStream;
-  digest(): TRet<Uint8Array>;
-  digestInto(out: TArg<Uint8Array>): void;
+  update(msg: Uint8Array): NobleHashStream;
+  digest(): Uint8Array;
+  digestInto(out: Uint8Array): void;
   destroy(): void;
-  xof?(bytes: number): TRet<Uint8Array>;
-  xofInto?(out: TArg<Uint8Array>): TRet<Uint8Array>;
+  xof?(bytes: number): Uint8Array;
+  xofInto?(out: Uint8Array): Uint8Array;
   _cloneInto(to?: NobleHashStream): NobleHashStream;
 };
 type NobleHashImpl<Opts> = {
-  hash: (msg: TArg<Uint8Array>, opts?: TArg<MergeOpts<Opts, OutputOpts>>) => TRet<Uint8Array>;
-  create?: (opts?: TArg<CreateOpts<Opts>>) => NobleHashStream;
+  hash: (msg: Uint8Array, opts?: MergeOpts<Opts, OutputOpts>) => Uint8Array;
+  create?: (opts?: CreateOpts<Opts>) => NobleHashStream;
 };
 
 export function mkHashNoble<Opts>(
-  def_: TArg<HashDef<any, Opts>>,
-  impl_: TArg<NobleHashImpl<Opts>>,
+  def_: HashDef<any, Opts>,
+  impl_: NobleHashImpl<Opts>,
   platform = 'noble'
-): TRet<HashInstance<Opts>> {
+): HashInstance<Opts> {
   const def = def_ as HashDef<any, Opts>;
   const impl = impl_ as NobleHashImpl<Opts>;
   const { outputLen, blockLen, canXOF, oid } = def;
@@ -1213,14 +1196,14 @@ export function mkHashNoble<Opts>(
     return raw.dkLen !== undefined || raw.out !== undefined || raw.outPos !== undefined;
   };
   const prefixStates = new WeakSet<NobleHashStream & object>();
-  const stateStream = (state: TArg<HashState>) => {
+  const stateStream = (state: HashState) => {
     if ((typeof state !== 'object' && typeof state !== 'function') || state === null)
       throw new Error('prefixState is not from this hash');
     const stream = state as unknown as NobleHashStream & object;
     if (!prefixStates.has(stream)) throw new Error('prefixState is not from this hash');
     return stream;
   };
-  const prefixState = (opts?: TArg<Opts & (HashBatchOpts | HashParallelOpts)>) => {
+  const prefixState = (opts?: Opts & (HashBatchOpts | HashParallelOpts)) => {
     const raw = rawOutputOpts(opts);
     if (raw.prefixState === undefined) return;
     return stateStream(raw.prefixState);
@@ -1239,20 +1222,20 @@ export function mkHashNoble<Opts>(
     const out = raw.out || new Uint8Array(dkLen);
     const outPos = (raw.outPos === undefined ? 0 : raw.outPos) | 0;
     if (outPos < 0 || outPos + dkLen > out.length) throw new RangeError('out/outPos too small');
-    return { dkLen, out: out as TRet<Uint8Array>, outPos, hasOut };
+    return { dkLen, out: out as Uint8Array, outPos, hasOut };
   };
   const writeInto = (
-    inner: TArg<NobleHashStream>,
-    out: TArg<Uint8Array>,
+    inner: NobleHashStream,
+    out: Uint8Array,
     dkLen: number,
-    tmp?: TArg<Uint8Array>
-  ): TRet<Uint8Array | undefined> => {
+    tmp?: Uint8Array
+  ): Uint8Array | undefined => {
     const rawInner = inner as NobleHashStream;
     const rawOut = out as Uint8Array;
     let rawTmp = tmp as Uint8Array | undefined;
     if (canXOF) {
       rawInner.xofInto!(rawOut.subarray(0, dkLen));
-      return rawTmp as TRet<Uint8Array | undefined>;
+      return rawTmp as Uint8Array | undefined;
     }
     // noble BLAKE2 streams require aligned digestInto() views, but awasm outPos is byte-granular.
     if (dkLen === outputLen && (rawOut.byteOffset & 3) === 0) rawInner.digestInto(rawOut);
@@ -1261,7 +1244,7 @@ export function mkHashNoble<Opts>(
       rawInner.digestInto(rawTmp);
       if (dkLen) copyFast(rawOut, 0, rawTmp, 0, dkLen);
     }
-    return rawTmp as TRet<Uint8Array | undefined>;
+    return rawTmp as Uint8Array | undefined;
   };
   class Stream {
     canXOF = !!canXOF;
@@ -1272,15 +1255,15 @@ export function mkHashNoble<Opts>(
       this.inner = inner;
       this.outputLen = outputLen;
     }
-    update(msg: TArg<Uint8Array>) {
+    update(msg: Uint8Array) {
       abytes(msg);
       this.inner.update(msg);
       return this;
     }
-    digest(opts?: TArg<OutputOpts>): TRet<Uint8Array> {
+    digest(opts?: OutputOpts): Uint8Array {
       if (!hasOutputOpts(opts) && !canXOF && this.outputLen === outputLen)
         return this.inner.digest();
-      const checked = checkOutput(opts as TArg<Opts & OutputOpts>, undefined, this.outputLen);
+      const checked = checkOutput(opts as Opts & OutputOpts, undefined, this.outputLen);
       const tmp = writeInto(
         this.inner,
         checked.out.subarray(checked.outPos, checked.outPos + checked.dkLen),
@@ -1292,20 +1275,20 @@ export function mkHashNoble<Opts>(
     destroy(): void {
       this.inner.destroy();
     }
-    xof(bytes: number, opts?: TArg<OutputOpts>): TRet<Uint8Array> {
+    xof(bytes: number, opts?: OutputOpts): Uint8Array {
       if (!canXOF) throw new Error('XOF is not possible for this instance');
       if (!hasOutputOpts(opts)) {
         anumber(bytes, 'xof.bytes');
         if (this.inner.xof) return this.inner.xof(bytes);
         const out = new Uint8Array(bytes);
         this.inner.xofInto!(out);
-        return out as TRet<Uint8Array>;
+        return out as Uint8Array;
       }
-      const checked = checkOutput(opts as TArg<Opts & OutputOpts>, bytes);
+      const checked = checkOutput(opts as Opts & OutputOpts, bytes);
       this.inner.xofInto!(checked.out.subarray(checked.outPos, checked.outPos + checked.dkLen));
       return checked.out;
     }
-    digestInto(buf: TArg<Uint8Array>): void {
+    digestInto(buf: Uint8Array): void {
       abytes(buf, undefined, 'output');
       if (buf.length < this.outputLen)
         throw new RangeError(
@@ -1314,11 +1297,11 @@ export function mkHashNoble<Opts>(
       const tmp = writeInto(this.inner, buf.subarray(0, this.outputLen), this.outputLen);
       if (tmp) clean(tmp);
     }
-    xofInto(buf: TArg<Uint8Array>): TRet<Uint8Array> {
+    xofInto(buf: Uint8Array): Uint8Array {
       abytes(buf, undefined, 'output');
       if (!canXOF) throw new Error('XOF is not possible for this instance');
       this.inner.xofInto!(buf);
-      return buf as TRet<Uint8Array>;
+      return buf as Uint8Array;
     }
     _cloneInto(to?: Stream): Stream {
       if (to !== undefined && !(to instanceof Stream)) throw new Error('wrong instance');
@@ -1333,17 +1316,17 @@ export function mkHashNoble<Opts>(
     clone(): Stream {
       return this._cloneInto();
     }
-    exportState(): TRet<HashState> {
+    exportState(): HashState {
       // Native noble streams may carry structured state, e.g. BLAKE3. The clone itself is the state.
       const state = this.inner._cloneInto() as NobleHashStream & object;
       prefixStates.add(state);
-      return state as unknown as TRet<HashState>;
+      return state as unknown as HashState;
     }
   }
-  const createSync = (opts = {} as TArg<CreateOpts<Opts>>) => {
+  const createSync = (opts = {} as CreateOpts<Opts>) => {
     if (!impl.create) throw new Error('streaming is not supported');
     const inner = impl.create(opts);
-    const raw = rawOutputOpts(opts as TArg<Opts & OutputOpts>);
+    const raw = rawOutputOpts(opts as Opts & OutputOpts);
     if (raw.dkLen !== undefined) anumber(raw.dkLen, 'opts.dkLen');
     const fallback = inner.outputLen || outputLen;
     const len = raw.dkLen === undefined ? fallback : raw.dkLen;
@@ -1351,7 +1334,7 @@ export function mkHashNoble<Opts>(
       throw new RangeError(`"opts.dkLen" expected <= ${outputLen}, got ${len}`);
     return new Stream(inner, len) as HashStream<Opts>;
   };
-  const hashSync = (msg: TArg<Uint8Array>, opts = {} as TArg<MergeOpts<Opts, OutputOpts>>) => {
+  const hashSync = (msg: Uint8Array, opts = {} as MergeOpts<Opts, OutputOpts>) => {
     abytes(msg);
     const raw = rawOutputOpts(opts);
     if (
@@ -1360,16 +1343,16 @@ export function mkHashNoble<Opts>(
       (raw.dkLen === undefined || (canXOF && raw.dkLen !== undefined))
     )
       return impl.hash(msg, opts);
-    const checked = checkOutput(opts as TArg<Opts & OutputOpts>);
+    const checked = checkOutput(opts as Opts & OutputOpts);
     const res = impl.hash(msg, opts);
     const { dkLen, out, outPos, hasOut } = checked;
     if (res.length < dkLen) throw new RangeError('output is too small');
-    if (!hasOut && res.length === dkLen) return res as TRet<Uint8Array>;
+    if (!hasOut && res.length === dkLen) return res as Uint8Array;
     if (dkLen) copyFast(out, outPos, res, 0, dkLen);
     if (out !== res) clean(res);
     return out;
   };
-  const chunksSync = (parts: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashBatchOpts>) => {
+  const chunksSync = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) => {
     if (!Array.isArray(parts)) throw new Error('expected array of messages');
     let total = 0;
     for (const p of parts) {
@@ -1384,18 +1367,18 @@ export function mkHashNoble<Opts>(
       return h.digest(rawOutputOpts(opts));
     }
     if (impl.create) {
-      const h = createSync(opts as TArg<CreateOpts<Opts>>);
+      const h = createSync(opts as CreateOpts<Opts>);
       for (const p of parts) h.update(p);
       return h.digest(rawOutputOpts(opts));
     }
     const joined = concatBytes(...parts);
     try {
-      return hashSync(joined, opts as TArg<MergeOpts<Opts, OutputOpts>>);
+      return hashSync(joined, opts as MergeOpts<Opts, OutputOpts>);
     } finally {
       clean(joined);
     }
   };
-  const parallelSync = (parts: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashParallelOpts>) => {
+  const parallelSync = (parts: Uint8Array[], opts = {} as Opts & HashParallelOpts) => {
     if (!Array.isArray(parts)) throw new Error('expected array of messages');
     for (const p of parts) abytes(p);
     const prefix = prefixState(opts);
@@ -1405,7 +1388,7 @@ export function mkHashNoble<Opts>(
         if (p.length === 0) throw new Error('prefixState requires a non-empty message');
     const checked = checkParallelOutput(opts, parts.length, outputLen, canXOF);
     let tmp: Uint8Array | undefined;
-    const base = prefix || (impl.create ? impl.create(opts as TArg<CreateOpts<Opts>>) : undefined);
+    const base = prefix || (impl.create ? impl.create(opts as CreateOpts<Opts>) : undefined);
     let work: NobleHashStream | undefined;
     for (let i = 0; i < parts.length; i++) {
       const lane = checked.out[i];
@@ -1418,7 +1401,7 @@ export function mkHashNoble<Opts>(
           isBytes(opts)
             ? { key: opts, out: lane, outPos: 0, dkLen: checked.dkLen }
             : { ...((opts || {}) as object), out: lane, outPos: 0, dkLen: checked.dkLen }
-        ) as TArg<MergeOpts<Opts, OutputOpts>>;
+        ) as MergeOpts<Opts, OutputOpts>;
         hashSync(parts[i], outOpts);
       }
     }
@@ -1428,9 +1411,9 @@ export function mkHashNoble<Opts>(
     return checked.out;
   };
   const setupTick = (
-    setup: TArg<AsyncSetup & { isAsync?: boolean }>,
+    setup: AsyncSetup & { isAsync?: boolean },
     total: number,
-    opts?: TArg<AsyncRunOpts>
+    opts?: AsyncRunOpts
   ) => {
     const rawSetup = setup as AsyncSetup & { isAsync?: boolean };
     const rawOpts = opts as AsyncRunOpts | undefined;
@@ -1445,15 +1428,15 @@ export function mkHashNoble<Opts>(
           nextTick: rawOpts?.nextTick,
         });
   };
-  const hash = ((msg: TArg<Uint8Array>, opts = {} as TArg<MergeOpts<Opts, OutputOpts>>) =>
-    hashSync(msg, opts as any)) as TRet<HashInstance<Opts>>;
-  const chunks = (parts: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashBatchOpts>) =>
+  const hash = ((msg: Uint8Array, opts = {} as MergeOpts<Opts, OutputOpts>) =>
+    hashSync(msg, opts as any)) as HashInstance<Opts>;
+  const chunks = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) =>
     chunksSync(parts, opts);
   Object.assign(chunks, {
     async: mkAsync(function* (
-      setup: TArg<AsyncSetup>,
-      parts: TArg<Uint8Array[]>,
-      opts = {} as TArg<Opts & HashBatchOpts & AsyncRunOpts>
+      setup: AsyncSetup,
+      parts: Uint8Array[],
+      opts = {} as Opts & HashBatchOpts & AsyncRunOpts
     ) {
       const setupMode = setup as AsyncSetup & { isAsync?: boolean };
       const rawOpts = opts as any;
@@ -1466,13 +1449,13 @@ export function mkHashNoble<Opts>(
       return out;
     }).async,
   });
-  const parallel = (parts: TArg<Uint8Array[]>, opts = {} as TArg<Opts & HashParallelOpts>) =>
+  const parallel = (parts: Uint8Array[], opts = {} as Opts & HashParallelOpts) =>
     parallelSync(parts, opts);
   Object.assign(parallel, {
     async: mkAsync(function* (
-      setup: TArg<AsyncSetup>,
-      parts: TArg<Uint8Array[]>,
-      opts = {} as TArg<Opts & HashParallelOpts & AsyncRunOpts>
+      setup: AsyncSetup,
+      parts: Uint8Array[],
+      opts = {} as Opts & HashParallelOpts & AsyncRunOpts
     ) {
       const setupMode = setup as AsyncSetup & { isAsync?: boolean };
       const rawOpts = opts as any;
@@ -1487,13 +1470,12 @@ export function mkHashNoble<Opts>(
   });
   Object.assign(hash, {
     async: mkAsync(function* (
-      setup: TArg<AsyncSetup>,
-      msg: TArg<Uint8Array>,
-      opts = {} as TArg<MergeOpts<Opts, OutputOpts> & AsyncRunOpts>
+      setup: AsyncSetup,
+      msg: Uint8Array,
+      opts = {} as MergeOpts<Opts, OutputOpts> & AsyncRunOpts
     ) {
       const setupMode = setup as AsyncSetup & { isAsync?: boolean };
-      // TArg expands byte-like option unions here; keep the cast local to the async shim.
-      const rawOpts = opts as any;
+      const rawOpts = opts as MergeOpts<Opts, OutputOpts> & AsyncRunOpts;
       if (!setupMode.isAsync && !rawOpts?.onProgress) return hashSync(msg, rawOpts);
       const tick = setupTick(setupMode, msg.length, rawOpts);
       const out = hashSync(msg, rawOpts);
@@ -1503,7 +1485,7 @@ export function mkHashNoble<Opts>(
     chunks,
     parallel,
     create: (opts = {} as CreateOpts<Opts>) => createSync(opts),
-    cleanState(state: TArg<HashState>) {
+    cleanState(state: HashState) {
       const stream = stateStream(state);
       stream.destroy();
       prefixStates.delete(stream);
@@ -1517,27 +1499,24 @@ export function mkHashNoble<Opts>(
   });
   Object.defineProperty(hash, BRAND, { value: true, enumerable: false });
   brandSet.add(hash);
-  return Object.freeze(hash) as TRet<HashInstance<Opts>>;
+  return Object.freeze(hash) as HashInstance<Opts>;
 }
 
 type AsyncHashImpl<Opts> = {
-  hash: (msg: TArg<Uint8Array>, opts?: MergeOpts<Opts, OutputOpts>) => Promise<TRet<Uint8Array>>;
-  chunks?: (
-    parts: TArg<Uint8Array[]>,
-    opts?: MergeOpts<Opts, HashBatchOpts>
-  ) => Promise<TRet<Uint8Array>>;
+  hash: (msg: Uint8Array, opts?: MergeOpts<Opts, OutputOpts>) => Promise<Uint8Array>;
+  chunks?: (parts: Uint8Array[], opts?: MergeOpts<Opts, HashBatchOpts>) => Promise<Uint8Array>;
   parallel?: (
-    parts: TArg<Uint8Array[]>,
+    parts: Uint8Array[],
     opts?: MergeOpts<Opts, HashParallelOpts>
-  ) => Promise<TRet<Uint8Array[]>>;
+  ) => Promise<Uint8Array[]>;
 };
 
 const copyOutput = (
-  out: TArg<Uint8Array>,
-  opts: TArg<OutputOpts | undefined>,
+  out: Uint8Array,
+  opts: OutputOpts | undefined,
   outputLen: number,
   canXOF?: boolean
-): TRet<Uint8Array> => {
+): Uint8Array => {
   const rawLen = opts && Object.hasOwn(opts, 'dkLen') ? opts.dkLen : undefined;
   if (rawLen !== undefined) anumber(rawLen, 'dkLen');
   const dkLen = rawLen === undefined ? outputLen : rawLen;
@@ -1552,27 +1531,27 @@ const copyOutput = (
   if (!opts?.out) {
     const res = copyBytes(msg);
     clean(out);
-    return res as TRet<Uint8Array>;
+    return res as Uint8Array;
   }
   const outPos = opts?.outPos || 0;
   anumber(outPos, 'outPos');
   if (opts.out.length < outPos + dkLen) throw new RangeError('output is too small');
   opts.out.set(msg, outPos);
   clean(out);
-  return opts.out as TRet<Uint8Array>;
+  return opts.out as Uint8Array;
 };
 const copyParallelOutput = (
-  outs: TArg<Uint8Array[]>,
-  views: TArg<Uint8Array[]>,
+  outs: Uint8Array[],
+  views: Uint8Array[],
   dkLen: number,
   outputLen: number,
   canXOF?: boolean
-): TRet<Uint8Array[]> => {
+): Uint8Array[] => {
   if (views.length !== outs.length)
     throw new RangeError('output array length must match messages length');
   for (let i = 0; i < outs.length; i++)
     copyOutput(outs[i], { out: views[i], dkLen }, outputLen, canXOF);
-  return views as TRet<Uint8Array[]>;
+  return views as Uint8Array[];
 };
 
 const hashSyncError = () => {
@@ -1580,24 +1559,24 @@ const hashSyncError = () => {
 };
 
 export function mkHashAsync<Opts>(
-  def_: TArg<HashDef<any, Opts>>,
-  impl_: TArg<AsyncHashImpl<Opts>>,
+  def_: HashDef<any, Opts>,
+  impl_: AsyncHashImpl<Opts>,
   platform = 'webcrypto',
   isSupported?: () => boolean | Promise<boolean>,
   meta?: Record<string, unknown>
-): TRet<HashInstance<Opts>> {
+): HashInstance<Opts> {
   const def = def_ as HashDef<any, Opts>;
   const impl = impl_ as AsyncHashImpl<Opts>;
   const { outputLen, blockLen, canXOF, oid } = def;
-  const hash = ((_msg: TArg<Uint8Array>) => hashSyncError()) as unknown as HashInstance<Opts>;
-  const hashAsync = async (msg: TArg<Uint8Array>, opts = {} as Opts & OutputOpts) => {
+  const hash = ((_msg: Uint8Array) => hashSyncError()) as unknown as HashInstance<Opts>;
+  const hashAsync = async (msg: Uint8Array, opts = {} as Opts & OutputOpts) => {
     abytes(msg);
     const out = await impl.hash(msg, opts);
     return copyOutput(out, opts, outputLen, canXOF);
   };
-  const chunks = ((_parts: TArg<Uint8Array[]>) =>
+  const chunks = ((_parts: Uint8Array[]) =>
     hashSyncError()) as unknown as HashInstance<Opts>['chunks'];
-  const chunksAsync = async (parts: TArg<Uint8Array[]>, opts = {} as Opts & HashBatchOpts) => {
+  const chunksAsync = async (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) => {
     if (opts.prefixState !== undefined) throw new Error('prefixState is not supported');
     for (let i = 0; i < parts.length; i++) abytes(parts[i]);
     if (impl.chunks) {
@@ -1613,9 +1592,9 @@ export function mkHashAsync<Opts>(
     }
   };
   Object.assign(chunks, { async: chunksAsync });
-  const parallel = ((_parts: TArg<Uint8Array[]>) =>
+  const parallel = ((_parts: Uint8Array[]) =>
     hashSyncError()) as unknown as HashInstance<Opts>['parallel'];
-  const parallelAsync = async (parts: TArg<Uint8Array[]>, opts = {} as Opts & HashParallelOpts) => {
+  const parallelAsync = async (parts: Uint8Array[], opts = {} as Opts & HashParallelOpts) => {
     if (opts.prefixState !== undefined) throw new Error('prefixState is not supported');
     for (let i = 0; i < parts.length; i++) abytes(parts[i]);
     const checked = checkParallelOutput(opts, parts.length, outputLen, canXOF);
@@ -1647,7 +1626,7 @@ export function mkHashAsync<Opts>(
   if (isSupported) (hash as any).isSupported = isSupported;
   Object.defineProperty(hash, BRAND, { value: true, enumerable: false });
   brandSet.add(hash as object);
-  return Object.freeze(hash) as TRet<HashInstance<Opts>>;
+  return Object.freeze(hash) as HashInstance<Opts>;
 }
 
 /*
@@ -1680,14 +1659,12 @@ export type Stub<Opts> = {
   install: (impl: HashInstance<Opts>, opts?: InstallOpts) => void;
 };
 export function mkHashStub<Mod extends HashMod, Opts>(
-  def_: TArg<HashDef<Mod, Opts>>
-): TRet<HashInstance<Opts> & Stub<Opts>> {
+  def_: HashDef<Mod, Opts>
+): HashInstance<Opts> & Stub<Opts> {
   const def = def_ as HashDef<Mod, Opts>;
   const { outputLen, blockLen, canXOF, oid } = def;
   let inner: HashInstance<Opts> | undefined;
-  function checkInner(
-    inner: TArg<HashInstance<Opts> | undefined>
-  ): asserts inner is HashInstance<Opts> {
+  function checkInner(inner: HashInstance<Opts> | undefined): asserts inner is HashInstance<Opts> {
     if (inner === undefined) throw new Error('implementation not installed');
   }
   const hash = ((msg, opts?: MergeOpts<Opts, OutputOpts>) => {
@@ -1695,29 +1672,29 @@ export function mkHashStub<Mod extends HashMod, Opts>(
     return inner(msg, opts);
   }) as HashInstance<Opts> & Stub<Opts>;
 
-  const chunks = (parts: TArg<Uint8Array[]>, opts = {} as Opts & HashBatchOpts) => {
+  const chunks = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) => {
     checkInner(inner);
     return inner.chunks(parts, opts);
   };
   Object.assign(chunks, {
-    async: async (parts: TArg<Uint8Array[]>, opts = {} as Opts & HashBatchOpts) => {
+    async: async (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) => {
       checkInner(inner);
       return inner.chunks.async(parts, opts);
     },
   });
-  const parallel = (chunks: TArg<Uint8Array[]>, opts = {} as Opts & HashParallelOpts) => {
+  const parallel = (chunks: Uint8Array[], opts = {} as Opts & HashParallelOpts) => {
     checkInner(inner);
     return inner.parallel(chunks, opts);
   };
   Object.assign(parallel, {
-    async(chunks: TArg<Uint8Array[]>, opts = {} as Opts & HashParallelOpts) {
+    async(chunks: Uint8Array[], opts = {} as Opts & HashParallelOpts) {
       checkInner(inner);
       return inner.parallel.async(chunks, opts);
     },
   });
 
   Object.assign(hash, {
-    async: async (msg: TArg<Uint8Array>, opts = {} as Opts & OutputOpts) => {
+    async: async (msg: Uint8Array, opts = {} as Opts & OutputOpts) => {
       checkInner(inner);
       return inner.async(msg, opts);
     },
@@ -1727,7 +1704,7 @@ export function mkHashStub<Mod extends HashMod, Opts>(
       checkInner(inner);
       return inner.create(opts);
     },
-    cleanState(state: TArg<HashState>) {
+    cleanState(state: HashState) {
       checkInner(inner);
       return inner.cleanState(state);
     },
@@ -1739,7 +1716,7 @@ export function mkHashStub<Mod extends HashMod, Opts>(
       checkInner(inner);
       return inner.getDefinition();
     },
-    install: (impl: TArg<HashInstance<Opts>>, opts = {} as TArg<InstallOpts>) => {
+    install: (impl: HashInstance<Opts>, opts = {} as InstallOpts) => {
       const { onlyMissing } = opts as InstallOpts;
       if (onlyMissing !== undefined) abool(onlyMissing);
       if (onlyMissing && inner !== undefined) return;
@@ -1759,5 +1736,5 @@ export function mkHashStub<Mod extends HashMod, Opts>(
     blockLen,
     oid,
   });
-  return Object.freeze(hash) as TRet<HashInstance<Opts> & Stub<Opts>>;
+  return Object.freeze(hash) as HashInstance<Opts> & Stub<Opts>;
 }

@@ -13,8 +13,6 @@ import {
   mkAsync,
   type AsyncRunOpts,
   type AsyncSetup,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 
 /** Configured cipher instance with one-shot encrypt/decrypt helpers. */
@@ -25,17 +23,17 @@ export type Cipher = {
    * @param output - optional destination buffer for ciphertext bytes.
    * @returns Ciphertext bytes.
    */
-  encrypt(plaintext: TArg<Uint8Array>, output?: TArg<Uint8Array>): TRet<Uint8Array>;
+  encrypt(plaintext: Uint8Array, output?: Uint8Array): Uint8Array;
   /**
    * Decrypt ciphertext bytes and optionally write into the provided output buffer.
    * @param ciphertext - ciphertext bytes to decrypt.
    * @param output - optional destination buffer for plaintext bytes.
    * @returns Plaintext bytes.
    */
-  decrypt(ciphertext: TArg<Uint8Array>, output?: TArg<Uint8Array>): TRet<Uint8Array>;
+  decrypt(ciphertext: Uint8Array, output?: Uint8Array): Uint8Array;
 };
 /** Cipher constructor plus metadata exposed on public wrappers. */
-export type CipherFactory = ((key: TArg<Uint8Array>, ...args: unknown[]) => TRet<Cipher>) & {
+export type CipherFactory = ((key: Uint8Array, ...args: unknown[]) => Cipher) & {
   blockSize: number;
   blockLen: number;
   nonceLength?: number;
@@ -76,13 +74,13 @@ export type CipherOpts = {
 };
 
 export type CipherStream = {
-  update(data: TArg<Uint8Array>, output?: TArg<Uint8Array>): TRet<Uint8Array>;
-  finish(tag?: TArg<Uint8Array>): { data: TRet<Uint8Array>; tag?: TRet<Uint8Array> };
+  update(data: Uint8Array, output?: Uint8Array): Uint8Array;
+  finish(tag?: Uint8Array): { data: Uint8Array; tag?: Uint8Array };
   destroy(): void;
   _cloneInto(to?: CipherStream): CipherStream;
   clone(): CipherStream;
-  saveState(): TRet<Uint8Array>;
-  restoreState(state: TArg<Uint8Array>): void;
+  saveState(): Uint8Array;
+  restoreState(state: Uint8Array): void;
 };
 
 type Dir = 'encrypt' | 'decrypt';
@@ -125,27 +123,27 @@ export type CipherDef<Mod> = CipherParams & {
   noOutput?: boolean;
   noStream?: boolean;
   twoPass?: boolean;
-  validate?: (key: TArg<Uint8Array>, ...args: unknown[]) => void;
+  validate?: (key: Uint8Array, ...args: unknown[]) => void;
   init: (
     mod: Mod,
     dir: Dir,
-    key: TArg<Uint8Array>,
+    key: Uint8Array,
     ...args: unknown[]
   ) => void | {
     disablePadding?: boolean;
   };
-  getTag?: (mod: Mod) => TRet<Uint8Array>;
+  getTag?: (mod: Mod) => Uint8Array;
 };
 
-const getOutput = (len: number, out?: TArg<Uint8Array>, exact = false): TRet<Uint8Array> => {
-  if (!out) return new Uint8Array(len) as TRet<Uint8Array>;
+const getOutput = (len: number, out?: Uint8Array, exact = false): Uint8Array => {
+  if (!out) return new Uint8Array(len);
   if (exact && out.length !== len)
     throw new Error('"output" expected Uint8Array of length ' + len + ', got: ' + out.length);
   if (out.length < len) throw new Error('output is too small');
-  return out as TRet<Uint8Array>;
+  return out as Uint8Array;
 };
 
-const equalBytes = (a: TArg<Uint8Array>, b: TArg<Uint8Array>) => {
+const equalBytes = (a: Uint8Array, b: Uint8Array) => {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
@@ -154,9 +152,9 @@ const equalBytes = (a: TArg<Uint8Array>, b: TArg<Uint8Array>) => {
 
 export const mkCipher = <Mod extends CipherMod>(
   modFn: () => Mod,
-  def_: TArg<CipherDef<Mod>>,
+  def_: CipherDef<Mod>,
   platform?: string
-): TRet<CipherFactory> => {
+): CipherFactory => {
   const def = def_ as CipherDef<Mod>;
   let mod: Mod | undefined;
   let BUFFER: Uint8Array;
@@ -208,11 +206,11 @@ export const mkCipher = <Mod extends CipherMod>(
     if (dir === 'encrypt') mod.encryptBlocks(blocks, isLast, left, round);
     else mod.decryptBlocks(blocks, isLast, left, round);
   };
-  const getTag = (): TRet<Uint8Array> => {
+  const getTag = (): Uint8Array => {
     if (!def.getTag) throw new Error('missing getTag');
     return def.getTag(mod as Mod);
   };
-  const initCipher = (dir: Dir, key: TArg<Uint8Array>, args: unknown[]) => {
+  const initCipher = (dir: Dir, key: Uint8Array, args: unknown[]) => {
     if (!mod) throw new Error('missing module');
     const res = def.init(mod, dir, key, ...args);
     if (!padding || !res || typeof res !== 'object') return false;
@@ -220,11 +218,11 @@ export const mkCipher = <Mod extends CipherMod>(
   };
   const process = (
     dir: Dir,
-    data: TArg<Uint8Array>,
-    output: TArg<Uint8Array | undefined>,
-    key: TArg<Uint8Array>,
+    data: Uint8Array,
+    output: Uint8Array | undefined,
+    key: Uint8Array,
     args: unknown[]
-  ): TRet<Uint8Array> => {
+  ): Uint8Array => {
     // Borrowed key/nonce views may change after the factory validates them.
     if (def.validate) def.validate(key, ...args);
     if (dir === 'encrypt' && def.lengthLimitEnc) def.lengthLimitEnc(data.length, args);
@@ -346,7 +344,7 @@ export const mkCipher = <Mod extends CipherMod>(
               const out = getOutput(totalLen - paddingLeft, output, !!def.exactOutput);
               copyFast(out, 0, work, paddingLeft, outLen);
               cleanInput();
-              return out.subarray(0, outLen) as TRet<Uint8Array>;
+              return out.subarray(0, outLen);
             }
             const out = getOutput(totalLen, output, !!def.exactOutput);
             copyFast(out, 0, work, 0, totalLen);
@@ -434,8 +432,8 @@ export const mkCipher = <Mod extends CipherMod>(
             ? work
             : new Uint8Array(cipherOutLen);
         const runPass = (
-          input: TArg<Uint8Array>,
-          output: TArg<Uint8Array>,
+          input: Uint8Array,
+          output: Uint8Array,
           round: number,
           applyPadding: boolean,
           applyVerify: boolean
@@ -527,7 +525,7 @@ export const mkCipher = <Mod extends CipherMod>(
           }
           cleanInput();
           const finalLen = tagPrefix + outPos + tagSuffix;
-          return (finalLen === out.length ? out : out.subarray(0, finalLen)) as TRet<Uint8Array>;
+          return finalLen === out.length ? out : out.subarray(0, finalLen);
         } finally {
           if (work2Owned && work2 !== work) cleanFast(work2);
           if (workOwned) cleanFast(work);
@@ -550,7 +548,7 @@ export const mkCipher = <Mod extends CipherMod>(
         let outPos = 0;
         let maxWritten = 0;
         let processed = false;
-        const runMac = (input: TArg<Uint8Array>) => {
+        const runMac = (input: Uint8Array) => {
           pos = 0;
           processed = false;
           while (pos < input.length) {
@@ -569,7 +567,7 @@ export const mkCipher = <Mod extends CipherMod>(
           }
           if (!processed) macBlocks(0, 1, 0);
         };
-        const runCipher = (dir: Dir, input: TArg<Uint8Array>, outBase: number) => {
+        const runCipher = (dir: Dir, input: Uint8Array, outBase: number) => {
           pos = 0;
           processed = false;
           while (pos < input.length) {
@@ -614,7 +612,7 @@ export const mkCipher = <Mod extends CipherMod>(
           if (!equalBytes(computed, passedTag as Uint8Array))
             throw new Error(def.tagError || 'invalid tag');
           cleanInput();
-          return out.subarray(0, msg.length) as TRet<Uint8Array>;
+          return out.subarray(0, msg.length);
         } finally {
           reset(maxWritten);
         }
@@ -791,7 +789,7 @@ export const mkCipher = <Mod extends CipherMod>(
         }
         cleanInput();
         const finalLen = tagPrefix + outPos + tagSuffix;
-        return (finalLen === out.length ? out : out.subarray(0, finalLen)) as TRet<Uint8Array>;
+        return finalLen === out.length ? out : out.subarray(0, finalLen);
       } finally {
         reset(maxWritten);
       }
@@ -840,14 +838,14 @@ export const mkCipher = <Mod extends CipherMod>(
     private _saveState() {
       copyFast(this.state, 0, STATE, 0, STATE.length);
     }
-    saveState(): TRet<Uint8Array> {
+    saveState(): Uint8Array {
       return copyBytes(this.state);
     }
-    restoreState(state: TArg<Uint8Array>): void {
+    restoreState(state: Uint8Array): void {
       if (state.length !== this.state.length) throw new Error('invalid state');
       copyFast(this.state, 0, state, 0, state.length);
     }
-    update(data: TArg<Uint8Array>, output?: TArg<Uint8Array>): TRet<Uint8Array> {
+    update(data: Uint8Array, output?: Uint8Array): Uint8Array {
       abytes(data);
       if (this.destroyed) throw new Error('Cipher instance has been destroyed');
       if (this.finished) throw new Error('Cipher#finish() has already been called');
@@ -919,7 +917,7 @@ export const mkCipher = <Mod extends CipherMod>(
             this.pos -= bytes;
           }
           this._saveState();
-          return out.subarray(0, outPos) as TRet<Uint8Array>;
+          return out.subarray(0, outPos);
         }
         if (this.pos) {
           // dataOffset reduces first-block capacity; honor it for buffered updates.
@@ -968,9 +966,9 @@ export const mkCipher = <Mod extends CipherMod>(
       } finally {
         reset(maxWritten);
       }
-      return out.subarray(0, outPos) as TRet<Uint8Array>;
+      return out.subarray(0, outPos);
     }
-    finish(tag?: TArg<Uint8Array>): { data: TRet<Uint8Array>; tag?: TRet<Uint8Array> } {
+    finish(tag?: Uint8Array): { data: Uint8Array; tag?: Uint8Array } {
       if (this.destroyed) throw new Error('Cipher instance has been destroyed');
       if (this.finished) throw new Error('Cipher#finish() has already been called');
       this.finished = true;
@@ -980,8 +978,8 @@ export const mkCipher = <Mod extends CipherMod>(
       if (!mod) throw new Error('missing module');
       const m = mod;
       let maxWritten = 0;
-      let data = new Uint8Array(0) as TRet<Uint8Array>;
-      let tagOut: TRet<Uint8Array> | undefined = undefined;
+      let data: Uint8Array = new Uint8Array(0);
+      let tagOut: Uint8Array | undefined = undefined;
       const dataOffset = def.dataOffset || 0;
       let off = 0;
       try {
@@ -1058,7 +1056,7 @@ export const mkCipher = <Mod extends CipherMod>(
           const outBlocks = padApplied ? totalBlocks : blocks;
           const rawLen = outBlocks * blockLen - outLeft;
           const outLen = rawLen;
-          if (!outLen) data = new Uint8Array(0) as TRet<Uint8Array>;
+          if (!outLen) data = new Uint8Array(0);
           else data = copyBytes(BUFFER.subarray(off, off + outLen));
         }
         if (hasTag) {
@@ -1102,7 +1100,7 @@ export const mkCipher = <Mod extends CipherMod>(
       return this._cloneInto();
     }
   }
-  const cipherFactory = ((key: TArg<Uint8Array>, ...args: unknown[]) => {
+  const cipherFactory = ((key: Uint8Array, ...args: unknown[]) => {
     lazyInit();
     abytes(key);
     if (def.nonceLength !== undefined) {
@@ -1120,7 +1118,7 @@ export const mkCipher = <Mod extends CipherMod>(
     if (def.validate) def.validate(key, ...args);
     let used = false;
     const make = (dir: Dir) => {
-      const fn = (data: TArg<Uint8Array>, output?: TArg<Uint8Array>) => {
+      const fn = (data: Uint8Array, output?: Uint8Array) => {
         abytes(data);
         if (output !== undefined && def.noOutput) throw new Error('cipher output not supported');
         if (dir === 'encrypt') {
@@ -1138,14 +1136,14 @@ export const mkCipher = <Mod extends CipherMod>(
           >
         | undefined;
       Object.assign(fn, {
-        async: (data: TArg<Uint8Array>, output?: TArg<Uint8Array>, opts?: TArg<AsyncRunOpts>) =>
+        async: (data: Uint8Array, output?: Uint8Array, opts?: AsyncRunOpts) =>
           (
             run ||
             (run = mkAsync(function* (
-              setup: TArg<AsyncSetup>,
-              data: TArg<Uint8Array>,
-              output?: TArg<Uint8Array>,
-              opts?: TArg<AsyncRunOpts>
+              setup: AsyncSetup,
+              data: Uint8Array,
+              output?: Uint8Array,
+              opts?: AsyncRunOpts
             ) {
               const setupMode = setup as AsyncSetup & { isAsync?: boolean };
               if (!setupMode.isAsync && !opts?.onProgress) return fn(data, output);
@@ -1174,7 +1172,7 @@ export const mkCipher = <Mod extends CipherMod>(
       });
       return fn;
     };
-    return { encrypt: make('encrypt'), decrypt: make('decrypt') } as TRet<Cipher>;
+    return { encrypt: make('encrypt'), decrypt: make('decrypt') } as Cipher;
   }) as CipherFactory;
   Object.assign(cipherFactory, {
     blockSize: def.blockLen,
@@ -1187,35 +1185,35 @@ export const mkCipher = <Mod extends CipherMod>(
   });
   if (def.withAAD) cipherFactory.withAAD = true;
   brandSet.add(cipherFactory);
-  return Object.freeze(cipherFactory) as TRet<CipherFactory>;
+  return Object.freeze(cipherFactory) as CipherFactory;
 };
 
 type AsyncCipherImpl = {
-  encrypt: (data: Uint8Array) => Promise<TRet<Uint8Array>>;
-  decrypt: (data: Uint8Array) => Promise<TRet<Uint8Array>>;
+  encrypt: (data: Uint8Array) => Promise<Uint8Array>;
+  decrypt: (data: Uint8Array) => Promise<Uint8Array>;
 };
 
 const cipherSyncError = () => {
   throw new Error('sync is not supported');
 };
 
-const copyCipherOutput = (res: TArg<Uint8Array>, out?: TArg<Uint8Array>): TRet<Uint8Array> => {
-  if (!out) return res as TRet<Uint8Array>;
+const copyCipherOutput = (res: Uint8Array, out?: Uint8Array): Uint8Array => {
+  if (!out) return res as Uint8Array;
   if (out.length < res.length) throw new Error('output is too small');
-  if (out === res) return out as TRet<Uint8Array>;
+  if (out === res) return out as Uint8Array;
   out.set(res.subarray(0, res.length), 0);
   clean(res);
-  return out as TRet<Uint8Array>;
+  return out as Uint8Array;
 };
 
 export const mkCipherNoble = <Mod extends CipherMod>(
-  def_: TArg<CipherDef<Mod>>,
-  init_: TArg<(key: TArg<Uint8Array>, ...args: unknown[]) => Cipher>,
+  def_: CipherDef<Mod>,
+  init_: (key: Uint8Array, ...args: unknown[]) => Cipher,
   platform = 'noble'
-): TRet<CipherFactory> => {
+): CipherFactory => {
   const def = def_ as CipherDef<Mod>;
-  const init = init_ as (key: TArg<Uint8Array>, ...args: unknown[]) => Cipher;
-  const factory = ((key: TArg<Uint8Array>, ...args: unknown[]) => {
+  const init = init_ as (key: Uint8Array, ...args: unknown[]) => Cipher;
+  const factory = ((key: Uint8Array, ...args: unknown[]) => {
     abytes(key, undefined, 'key');
     if (def.nonceLength !== undefined) {
       const nonce = args[0] as Uint8Array;
@@ -1231,11 +1229,8 @@ export const mkCipherNoble = <Mod extends CipherMod>(
     if (def.validate) def.validate(key, ...args);
     const impl = init(key, ...args);
     let used = false;
-    const mk = (
-      dir: Dir,
-      run: TArg<(data: TArg<Uint8Array>, output?: TArg<Uint8Array>) => TRet<Uint8Array>>
-    ) => {
-      const fn = (data: TArg<Uint8Array>, output?: TArg<Uint8Array>) => {
+    const mk = (dir: Dir, run: (data: Uint8Array, output?: Uint8Array) => Uint8Array) => {
+      const fn = (data: Uint8Array, output?: Uint8Array) => {
         abytes(data);
         if (output !== undefined && def.noOutput) throw new Error('cipher output not supported');
         if (output !== undefined) abytes(output, undefined, 'output');
@@ -1255,9 +1250,7 @@ export const mkCipherNoble = <Mod extends CipherMod>(
           output !== undefined && !def.padding && !def.tagLeft && output.length === exactLen
             ? output
             : undefined;
-        const res = (
-          run as (data: TArg<Uint8Array>, output?: TArg<Uint8Array>) => TRet<Uint8Array>
-        )(data, runOut);
+        const res = (run as (data: Uint8Array, output?: Uint8Array) => Uint8Array)(data, runOut);
         if (output && def.exactOutput && output.length !== res.length)
           throw new Error(
             '"output" expected Uint8Array of length ' + res.length + ', got: ' + output.length
@@ -1273,14 +1266,14 @@ export const mkCipherNoble = <Mod extends CipherMod>(
           >
         | undefined;
       Object.assign(fn, {
-        async: (data: TArg<Uint8Array>, output?: TArg<Uint8Array>, opts?: TArg<AsyncRunOpts>) =>
+        async: (data: Uint8Array, output?: Uint8Array, opts?: AsyncRunOpts) =>
           (
             runAsync ||
             (runAsync = mkAsync(function* (
-              setup: TArg<AsyncSetup>,
-              data: TArg<Uint8Array>,
-              output?: TArg<Uint8Array>,
-              opts?: TArg<AsyncRunOpts>
+              setup: AsyncSetup,
+              data: Uint8Array,
+              output?: Uint8Array,
+              opts?: AsyncRunOpts
             ) {
               const setupMode = setup as AsyncSetup & { isAsync?: boolean };
               if (!setupMode.isAsync && !opts?.onProgress) return fn(data, output);
@@ -1308,7 +1301,7 @@ export const mkCipherNoble = <Mod extends CipherMod>(
     return {
       encrypt: mk('encrypt', impl.encrypt),
       decrypt: mk('decrypt', impl.decrypt),
-    } as TRet<Cipher>;
+    } as Cipher;
   }) as CipherFactory;
   Object.assign(factory, {
     blockSize: def.blockLen,
@@ -1321,18 +1314,18 @@ export const mkCipherNoble = <Mod extends CipherMod>(
   });
   if (def.withAAD) factory.withAAD = true;
   brandSet.add(factory as object);
-  return Object.freeze(factory) as TRet<CipherFactory>;
+  return Object.freeze(factory) as CipherFactory;
 };
 
 export const mkCipherAsync = <Mod extends CipherMod>(
-  def_: TArg<CipherDef<Mod>>,
-  init_: TArg<(key: Uint8Array, ...args: unknown[]) => AsyncCipherImpl>,
+  def_: CipherDef<Mod>,
+  init_: (key: Uint8Array, ...args: unknown[]) => AsyncCipherImpl,
   platform = 'webcrypto',
   isSupported?: () => boolean | Promise<boolean>
-): TRet<CipherFactory> => {
+): CipherFactory => {
   const def = def_ as CipherDef<Mod>;
   const init = init_ as (key: Uint8Array, ...args: unknown[]) => AsyncCipherImpl;
-  const factory = ((key: TArg<Uint8Array>, ...args: unknown[]) => {
+  const factory = ((key: Uint8Array, ...args: unknown[]) => {
     abytes(key, undefined, 'key');
     const aadStart = def.nonceLength !== undefined ? 1 : 0;
     // Async wrappers share the sync no-AAD rule so WebCrypto ciphers cannot ignore AAD.
@@ -1344,23 +1337,15 @@ export const mkCipherAsync = <Mod extends CipherMod>(
       abytes(args[aadStart] as Uint8Array, undefined, 'AAD');
     if (def.validate) def.validate(key, ...args);
     const impl = init(key, ...args);
-    const mk = (run: TArg<(data: Uint8Array) => Promise<TRet<Uint8Array>>>) => {
-      const fn = ((_: TArg<Uint8Array>, _out?: TArg<Uint8Array>) =>
+    const mk = (run: (data: Uint8Array) => Promise<Uint8Array>) => {
+      const fn = ((_: Uint8Array, _out?: Uint8Array) =>
         cipherSyncError()) as unknown as Cipher['encrypt'] & {
-        async: (
-          data: TArg<Uint8Array>,
-          out?: TArg<Uint8Array>,
-          opts?: TArg<AsyncRunOpts>
-        ) => Promise<TRet<Uint8Array>>;
+        async: (data: Uint8Array, out?: Uint8Array, opts?: AsyncRunOpts) => Promise<Uint8Array>;
         create: () => never;
       };
-      fn.async = async (
-        data: TArg<Uint8Array>,
-        out?: TArg<Uint8Array>,
-        _opts?: TArg<AsyncRunOpts>
-      ) => {
+      fn.async = async (data: Uint8Array, out?: Uint8Array, _opts?: AsyncRunOpts) => {
         abytes(data, undefined, 'data');
-        const rawRun = run as (data: Uint8Array) => Promise<TRet<Uint8Array>>;
+        const rawRun = run as (data: Uint8Array) => Promise<Uint8Array>;
         const res = await rawRun(data as Uint8Array);
         return copyCipherOutput(res, out);
       };
@@ -1369,7 +1354,7 @@ export const mkCipherAsync = <Mod extends CipherMod>(
       };
       return fn;
     };
-    return { encrypt: mk(impl.encrypt), decrypt: mk(impl.decrypt) } as TRet<Cipher>;
+    return { encrypt: mk(impl.encrypt), decrypt: mk(impl.decrypt) } as Cipher;
   }) as CipherFactory;
   Object.assign(factory, {
     blockSize: def.blockLen,
@@ -1383,18 +1368,18 @@ export const mkCipherAsync = <Mod extends CipherMod>(
   if (def.withAAD) factory.withAAD = true;
   if (isSupported) (factory as any).isSupported = isSupported;
   brandSet.add(factory as object);
-  return Object.freeze(factory) as TRet<CipherFactory>;
+  return Object.freeze(factory) as CipherFactory;
 };
 
 export function mkCipherStub<Mod extends CipherMod>(
-  def_: TArg<CipherDef<Mod>>
-): TRet<CipherFactory & CipherStub> {
+  def_: CipherDef<Mod>
+): CipherFactory & CipherStub {
   const def = def_ as CipherDef<Mod>;
-  let inner: TArg<CipherFactory> | undefined;
+  let inner: CipherFactory | undefined;
   const checkInner = () => {
     if (inner === undefined) throw new Error('implementation not installed');
   };
-  const stub = ((key: TArg<Uint8Array>, ...args: unknown[]) => {
+  const stub = ((key: Uint8Array, ...args: unknown[]) => {
     checkInner();
     const impl = inner as CipherFactory;
     return impl(key, ...args);
@@ -1410,7 +1395,7 @@ export function mkCipherStub<Mod extends CipherMod>(
       const impl = inner as CipherFactory;
       return impl.getDefinition();
     },
-    install: (impl: TArg<CipherFactory>, opts = {} as TArg<InstallOpts>) => {
+    install: (impl: CipherFactory, opts = {} as InstallOpts) => {
       const { onlyMissing } = opts as InstallOpts;
       if (onlyMissing !== undefined) abool(onlyMissing);
       if (onlyMissing && inner !== undefined) return;
@@ -1425,5 +1410,5 @@ export function mkCipherStub<Mod extends CipherMod>(
     varSizeNonce: def.varSizeNonce,
   });
   if (def.withAAD) stub.withAAD = true;
-  return Object.freeze(stub) as TRet<CipherFactory & CipherStub>;
+  return Object.freeze(stub) as CipherFactory & CipherStub;
 }
