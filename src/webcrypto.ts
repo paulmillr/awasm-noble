@@ -39,8 +39,6 @@ import {
   kdfInputToBytes,
   type Asyncify,
   type KDFInput,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 export type {
   OutputOpts,
@@ -53,11 +51,11 @@ export type {
   CipherDef,
 };
 
-type WebHash<Opts = any> = TRet<HashInstance<Opts>> & {
+type WebHash<Opts = any> = HashInstance<Opts> & {
   isSupported: () => Promise<boolean>;
   webCryptoName: string;
 };
-type WebCipher = TRet<CipherFactory> & { isSupported: () => Promise<boolean> };
+type WebCipher = CipherFactory & { isSupported: () => Promise<boolean> };
 
 const subtleMaybe = () => {
   const cr = typeof globalThis === 'object' ? (globalThis as any).crypto : undefined;
@@ -100,7 +98,7 @@ const mode = {
   GCM: 'AES-GCM',
 } as const;
 type BlockMode = (typeof mode)[keyof typeof mode];
-const getCryptParams = (algo: BlockMode, nonce: TArg<Uint8Array>, aad?: TArg<Uint8Array>) => {
+const getCryptParams = (algo: BlockMode, nonce: Uint8Array, aad?: Uint8Array) => {
   if (algo === mode.CBC) return { name: algo, iv: nonce };
   // Use the full AES counter block so WebCrypto CTR matches the sync ctr() wrapper on low-64 carry.
   if (algo === mode.CTR) return { name: mode.CTR, counter: nonce, length: 128 };
@@ -110,7 +108,7 @@ const getCryptParams = (algo: BlockMode, nonce: TArg<Uint8Array>, aad?: TArg<Uin
   }
   throw new Error('unknown block mode');
 };
-const getKeyParams = (algo: BlockMode, key: TArg<Uint8Array>) =>
+const getKeyParams = (algo: BlockMode, key: Uint8Array) =>
   algo.startsWith('AES-') ? { name: algo, length: key.length * 8 } : { name: algo };
 const probeCipher = (algo: BlockMode, keyLens: number[], nonceLen: number) =>
   probe(`cipher:${algo}`, async () => {
@@ -156,7 +154,7 @@ const webHashNamesByDef = new Map<object, string>([
   [def_sha3_384 as object, 'SHA3-384'],
   [def_sha3_512 as object, 'SHA3-512'],
 ]);
-const getWebHashName = (hash: TArg<HashInstance<any>>) => {
+const getWebHashName = (hash: HashInstance<any>) => {
   ahash(hash);
   if (Object.hasOwn(hash, 'webCryptoName') && typeof (hash as any).webCryptoName === 'string')
     return (hash as any).webCryptoName;
@@ -169,14 +167,14 @@ const getWebHashName = (hash: TArg<HashInstance<any>>) => {
   throw new Error('non-web hash');
 };
 
-const createWebHash = (name: string, def: any): TRet<WebHash> => {
+const createWebHash = (name: string, def: any): WebHash => {
   const supported = () => probeDigest(name);
   const hash = mkHashAsync(
     def,
     {
-      hash: async (msg: TArg<Uint8Array>) => {
+      hash: async (msg: Uint8Array) => {
         abytes(msg);
-        return new Uint8Array(await subtle().digest(name, msg as BufferSource)) as TRet<Uint8Array>;
+        return new Uint8Array(await subtle().digest(name, msg as BufferSource));
       },
     },
     'webcrypto',
@@ -200,7 +198,7 @@ const createWebHash = (name: string, def: any): TRet<WebHash> => {
  * if (await sha1.isSupported()) await sha1.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha1: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-1', def_sha1);
+export const sha1: WebHash = /* @__PURE__ */ createWebHash('SHA-1', def_sha1);
 /**
  * WebCrypto SHA2-224 hash function from RFC 6234.
  * @param msg - message to hash.
@@ -212,7 +210,7 @@ export const sha1: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-1', def_sh
  * if (await sha224.isSupported()) await sha224.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha224: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-224', def_sha224);
+export const sha224: WebHash = /* @__PURE__ */ createWebHash('SHA-224', def_sha224);
 /**
  * WebCrypto SHA2-256 hash function from RFC 4634.
  * @param msg - message to hash.
@@ -224,7 +222,7 @@ export const sha224: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-224', de
  * if (await sha256.isSupported()) await sha256.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha256: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-256', def_sha256);
+export const sha256: WebHash = /* @__PURE__ */ createWebHash('SHA-256', def_sha256);
 /**
  * WebCrypto SHA2-384 hash function from RFC 4634.
  * @param msg - message to hash.
@@ -236,7 +234,7 @@ export const sha256: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-256', de
  * if (await sha384.isSupported()) await sha384.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha384: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-384', def_sha384);
+export const sha384: WebHash = /* @__PURE__ */ createWebHash('SHA-384', def_sha384);
 /**
  * WebCrypto SHA2-512 hash function from RFC 4634.
  * @param msg - message to hash.
@@ -248,7 +246,7 @@ export const sha384: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-384', de
  * if (await sha512.isSupported()) await sha512.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha512: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-512', def_sha512);
+export const sha512: WebHash = /* @__PURE__ */ createWebHash('SHA-512', def_sha512);
 /**
  * WebCrypto SHA3-256 hash function.
  * @param msg - message to hash.
@@ -260,7 +258,7 @@ export const sha512: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA-512', de
  * if (await sha3_256.isSupported()) await sha3_256.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha3_256: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA3-256', def_sha3_256);
+export const sha3_256: WebHash = /* @__PURE__ */ createWebHash('SHA3-256', def_sha3_256);
 /**
  * WebCrypto SHA3-384 hash function.
  * @param msg - message to hash.
@@ -272,7 +270,7 @@ export const sha3_256: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA3-256',
  * if (await sha3_384.isSupported()) await sha3_384.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha3_384: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA3-384', def_sha3_384);
+export const sha3_384: WebHash = /* @__PURE__ */ createWebHash('SHA3-384', def_sha3_384);
 /**
  * WebCrypto SHA3-512 hash function.
  * @param msg - message to hash.
@@ -284,7 +282,7 @@ export const sha3_384: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA3-384',
  * if (await sha3_512.isSupported()) await sha3_512.async(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha3_512: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA3-512', def_sha3_512);
+export const sha3_512: WebHash = /* @__PURE__ */ createWebHash('SHA3-512', def_sha3_512);
 
 /**
  * WebCrypto HMAC message authentication code from RFC 2104.
@@ -299,19 +297,15 @@ export const sha3_512: TRet<WebHash> = /* @__PURE__ */ createWebHash('SHA3-512',
  *   await hmac(sha256, new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6]));
  * ```
  */
-export const hmac: TRet<{
-  (
-    hash: TArg<HashInstance<any>>,
-    key: TArg<Uint8Array>,
-    message: TArg<Uint8Array>
-  ): Promise<TRet<Uint8Array>>;
-  create(hash: TArg<HashInstance<any>>, key: TArg<Uint8Array>): never;
-}> = /* @__PURE__ */ (() => {
+export const hmac: {
+  (hash: HashInstance<any>, key: Uint8Array, message: Uint8Array): Promise<Uint8Array>;
+  create(hash: HashInstance<any>, key: Uint8Array): never;
+} = /* @__PURE__ */ (() => {
   const fn = (async (
-    hash: TArg<HashInstance<any>>,
-    key: TArg<Uint8Array>,
-    message: TArg<Uint8Array>
-  ): Promise<TRet<Uint8Array>> => {
+    hash: HashInstance<any>,
+    key: Uint8Array,
+    message: Uint8Array
+  ): Promise<Uint8Array> => {
     const webHash = getWebHashName(hash);
     abytes(key, undefined, 'key');
     abytes(message, undefined, 'message');
@@ -325,12 +319,12 @@ export const hmac: TRet<{
         false,
         ['sign']
       );
-      return new Uint8Array(await backend.sign('HMAC', wkey, copy)) as TRet<Uint8Array>;
+      return new Uint8Array(await backend.sign('HMAC', wkey, copy));
     } finally {
       clean(copy);
     }
   }) as typeof hmac;
-  fn.create = (_hash: TArg<HashInstance<any>>, _key: TArg<Uint8Array>) => {
+  fn.create = (_hash: HashInstance<any>, _key: Uint8Array) => {
     throw new Error('streaming is not supported');
   };
   return fn;
@@ -353,12 +347,12 @@ export const hmac: TRet<{
  * ```
  */
 export const hkdf = async (
-  hash: TArg<HashInstance<any>>,
-  ikm: TArg<Uint8Array>,
-  salt: TArg<Uint8Array | undefined>,
-  info: TArg<Uint8Array | undefined>,
+  hash: HashInstance<any>,
+  ikm: Uint8Array,
+  salt: Uint8Array | undefined,
+  info: Uint8Array | undefined,
   length: number
-): Promise<TRet<Uint8Array>> => {
+): Promise<Uint8Array> => {
   const webHash = getWebHashName(hash);
   abytes(ikm, undefined, 'ikm');
   anumber(length, 'length');
@@ -375,17 +369,17 @@ export const hkdf = async (
       clean(out);
       throw new Error('WebCrypto returned an invalid derived key length');
     }
-    return out as TRet<Uint8Array>;
+    return out as Uint8Array;
   } finally {
     clean(...copies);
   }
 };
 
 const pbkdf2Async = async (
-  hash: TArg<HashInstance<any>>,
-  password: TArg<KDFInput>,
-  salt: TArg<KDFInput>,
-  opts: TArg<Pbkdf2Opts>
+  hash: HashInstance<any>,
+  password: KDFInput,
+  salt: KDFInput,
+  opts: Pbkdf2Opts
 ) => {
   const webHash = getWebHashName(hash);
   const _opts = checkOpts({ dkLen: 32 }, opts);
@@ -413,7 +407,7 @@ const pbkdf2Async = async (
         clean(out);
         throw new Error('WebCrypto returned an invalid derived key length');
       }
-      return out as TRet<Uint8Array>;
+      return out as Uint8Array;
     } finally {
       clean(_salt);
     }
@@ -421,13 +415,9 @@ const pbkdf2Async = async (
     if (typeof password === 'string') clean(_password);
   }
 };
-type WebPbkdf2 = (hash: TArg<HashInstance<any>>) => {
-  (password: TArg<KDFInput>, salt: TArg<KDFInput>, opts: TArg<Pbkdf2Opts>): never;
-  async: (
-    password: TArg<KDFInput>,
-    salt: TArg<KDFInput>,
-    opts: TArg<Pbkdf2Opts>
-  ) => Promise<TRet<Uint8Array>>;
+type WebPbkdf2 = (hash: HashInstance<any>) => {
+  (password: KDFInput, salt: KDFInput, opts: Pbkdf2Opts): never;
+  async: (password: KDFInput, salt: KDFInput, opts: Pbkdf2Opts) => Promise<Uint8Array>;
 };
 /**
  * WebCrypto PBKDF2-HMAC key-derivation factory from RFC 8018.
@@ -440,22 +430,22 @@ type WebPbkdf2 = (hash: TArg<HashInstance<any>>) => {
  *   await pbkdf2(sha256).async(new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6]), { c: 10, dkLen: 16 });
  * ```
  */
-export const pbkdf2: TRet<WebPbkdf2> = ((hash: TArg<HashInstance<any>>) => {
-  const fn = ((_password: TArg<KDFInput>, _salt: TArg<KDFInput>, _opts: TArg<Pbkdf2Opts>) => {
+export const pbkdf2: WebPbkdf2 = ((hash: HashInstance<any>) => {
+  const fn = ((_password: KDFInput, _salt: KDFInput, _opts: Pbkdf2Opts) => {
     throw new Error('sync is not supported');
   }) as ReturnType<WebPbkdf2>;
-  fn.async = (password: TArg<KDFInput>, salt: TArg<KDFInput>, opts: TArg<Pbkdf2Opts>) =>
+  fn.async = (password: KDFInput, salt: KDFInput, opts: Pbkdf2Opts) =>
     pbkdf2Async(hash, password, salt, opts);
   return fn;
 }) as WebPbkdf2;
 
 const crypt = async (
   direction: 'encrypt' | 'decrypt',
-  key: TArg<Uint8Array>,
+  key: Uint8Array,
   keyParams: any,
   cryptParams: any,
-  data: TArg<Uint8Array>
-): Promise<TRet<Uint8Array>> => {
+  data: Uint8Array
+): Promise<Uint8Array> => {
   const backend = subtle();
   // WebCrypto reads optional dictionary fields through the prototype chain.
   const params = { __proto__: null, ...cryptParams };
@@ -468,7 +458,7 @@ const crypt = async (
       copies.push(params[name]);
     }
     const imported = await backend.importKey('raw', copies[0], keyParams, true, [direction]);
-    return new Uint8Array(await backend[direction](params, imported, data)) as TRet<Uint8Array>;
+    return new Uint8Array(await backend[direction](params, imported, data));
   } finally {
     clean(...copies);
   }
@@ -476,25 +466,25 @@ const crypt = async (
 /** Internal WebCrypto AES hooks; properties stay mutable so runtimes can replace encrypt/decrypt. */
 export const utils = {
   encrypt: (
-    key: TArg<Uint8Array>,
+    key: Uint8Array,
     keyParams: any,
     cryptParams: any,
-    plaintext: TArg<Uint8Array>
-  ): Promise<TRet<Uint8Array>> => crypt('encrypt', key, keyParams, cryptParams, plaintext),
+    plaintext: Uint8Array
+  ): Promise<Uint8Array> => crypt('encrypt', key, keyParams, cryptParams, plaintext),
   decrypt: (
-    key: TArg<Uint8Array>,
+    key: Uint8Array,
     keyParams: any,
     cryptParams: any,
-    ciphertext: TArg<Uint8Array>
-  ): Promise<TRet<Uint8Array>> => crypt('decrypt', key, keyParams, cryptParams, ciphertext),
+    ciphertext: Uint8Array
+  ): Promise<Uint8Array> => crypt('decrypt', key, keyParams, cryptParams, ciphertext),
 };
 
-const gen = (algo: BlockMode, nonceLength: number, def: any): TRet<WebCipher> =>
+const gen = (algo: BlockMode, nonceLength: number, def: any): WebCipher =>
   mkCipherAsync(
     def,
-    (key: TArg<Uint8Array>, ...args: unknown[]) => {
-      const nonce = args[0] as TArg<Uint8Array>;
-      const aad = args[1] as TArg<Uint8Array> | undefined;
+    (key: Uint8Array, ...args: unknown[]) => {
+      const nonce = args[0] as Uint8Array;
+      const aad = args[1] as Uint8Array | undefined;
       abytes(key, undefined, 'key');
       // WebCrypto AES-GCM accepts 12-byte IVs and, in some runtimes, longer non-12-byte IVs.
       // Local validation follows def.varSizeNonce, so shorter sync-GCM IVs may still be rejected by backend.
@@ -504,13 +494,13 @@ const gen = (algo: BlockMode, nonceLength: number, def: any): TRet<WebCipher> =>
       const cryptParams = getCryptParams(algo, nonce, aad);
       let consumed = false;
       return {
-        encrypt: async (plaintext: TArg<Uint8Array>) => {
+        encrypt: async (plaintext: Uint8Array) => {
           abytes(plaintext, undefined, 'plaintext');
           if (consumed) throw new Error('Cannot encrypt() twice with same key / nonce');
           consumed = true;
           return utils.encrypt(key, keyParams, cryptParams, plaintext);
         },
-        decrypt: async (ciphertext: TArg<Uint8Array>) => {
+        decrypt: async (ciphertext: Uint8Array) => {
           abytes(ciphertext, undefined, 'ciphertext');
           return utils.decrypt(key, keyParams, cryptParams, ciphertext);
         },
@@ -535,11 +525,7 @@ const gen = (algo: BlockMode, nonceLength: number, def: any): TRet<WebCipher> =>
  *   await cbc(new Uint8Array(16), new Uint8Array(16)).encrypt.async(new Uint8Array(16));
  * ```
  */
-export const cbc: TRet<WebCipher> = /* @__PURE__ */ gen(
-  /* @__PURE__ */ (() => mode.CBC)(),
-  16,
-  def_cbc
-);
+export const cbc: WebCipher = /* @__PURE__ */ gen(/* @__PURE__ */ (() => mode.CBC)(), 16, def_cbc);
 /**
  * WebCrypto AES-CTR mode from NIST SP 800-38A.
  * Callers must supply a unique 16-byte initial counter block per key and authenticate ciphertext separately.
@@ -553,11 +539,7 @@ export const cbc: TRet<WebCipher> = /* @__PURE__ */ gen(
  *   await ctr(new Uint8Array(16), new Uint8Array(16)).encrypt.async(new Uint8Array(16));
  * ```
  */
-export const ctr: TRet<WebCipher> = /* @__PURE__ */ gen(
-  /* @__PURE__ */ (() => mode.CTR)(),
-  16,
-  def_ctr
-);
+export const ctr: WebCipher = /* @__PURE__ */ gen(/* @__PURE__ */ (() => mode.CTR)(), 16, def_ctr);
 /**
  * WebCrypto AES-GCM authenticated cipher from NIST SP 800-38D.
  * Returns ciphertext with a 16-byte tag, requires unique IVs per key, and leaves
@@ -572,8 +554,4 @@ export const ctr: TRet<WebCipher> = /* @__PURE__ */ gen(
  *   await gcm(new Uint8Array(16), new Uint8Array(12), new Uint8Array([1, 2, 3])).encrypt.async(new Uint8Array(16));
  * ```
  */
-export const gcm: TRet<WebCipher> = /* @__PURE__ */ gen(
-  /* @__PURE__ */ (() => mode.GCM)(),
-  12,
-  def_gcm
-);
+export const gcm: WebCipher = /* @__PURE__ */ gen(/* @__PURE__ */ (() => mode.GCM)(), 12, def_gcm);

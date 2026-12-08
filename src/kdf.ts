@@ -22,8 +22,6 @@ import {
   type AsyncOpts,
   type AsyncSetup,
   type KDFInput,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 
 // Generic KDF stuff
@@ -37,35 +35,27 @@ type KDFOpts = {
 };
 /** Generic installed KDF surface with sync/async entrypoints and backend metadata. */
 export type KDF<Opts extends KDFOpts> = ((
-  password: TArg<KDFInput>,
-  salt: TArg<KDFInput>,
-  opts: TArg<Opts>
-) => TRet<Uint8Array>) & {
-  async: (
-    password: TArg<KDFInput>,
-    salt: TArg<KDFInput>,
-    opts: TArg<Opts>
-  ) => Promise<TRet<Uint8Array>>;
+  password: KDFInput,
+  salt: KDFInput,
+  opts: Opts
+) => Uint8Array) & {
+  async: (password: KDFInput, salt: KDFInput, opts: Opts) => Promise<Uint8Array>;
   getPlatform: () => string | undefined;
-  getDefinition: () => TRet<any>;
+  getDefinition: () => any;
 };
-type KDFRun<Opts extends KDFOpts> = (
-  password: TArg<KDFInput>,
-  salt: TArg<KDFInput>,
-  opts: TArg<Opts>
-) => TRet<Uint8Array>;
+type KDFRun<Opts extends KDFOpts> = (password: KDFInput, salt: KDFInput, opts: Opts) => Uint8Array;
 type KDFRunAsync<Opts extends KDFOpts> = (
-  password: TArg<KDFInput>,
-  salt: TArg<KDFInput>,
-  opts: TArg<Opts>
-) => Promise<TRet<Uint8Array>>;
+  password: KDFInput,
+  salt: KDFInput,
+  opts: Opts
+) => Promise<Uint8Array>;
 
 /**
  * Helper for KDFs: consumes uint8array or string.
  * When string is passed, encodes it as UTF-8 bytes; Uint8Array inputs
  * are only type-checked and returned without cloning.
  */
-function kdfInputToBytes(data: TArg<KDFInput>, errorTitle = ''): TRet<Uint8Array> {
+function kdfInputToBytes(data: KDFInput, errorTitle = ''): Uint8Array {
   if (typeof data === 'string') return utf8ToBytes(data);
   return abytes(data, undefined, errorTitle);
 }
@@ -80,14 +70,12 @@ function isBranded(x: unknown): x is object {
 
 function mkKDF<O extends KDFOpts>(
   defOpts: Partial<O> & { dkLen: number; maxmem: number },
-  cb_: TArg<
-    (
-      setup: AsyncSetup,
-      password: Uint8Array,
-      salt: Uint8Array,
-      opts: O & { dkLen: number; maxmem: number }
-    ) => Generator<unknown, TRet<Uint8Array>, unknown>
-  >,
+  cb_: (
+    setup: AsyncSetup,
+    password: Uint8Array,
+    salt: Uint8Array,
+    opts: O & { dkLen: number; maxmem: number }
+  ) => Generator<unknown, Uint8Array, unknown>,
   definition?: any,
   platform?: string
 ) {
@@ -96,26 +84,24 @@ function mkKDF<O extends KDFOpts>(
     password: Uint8Array,
     salt: Uint8Array,
     opts: O & { dkLen: number; maxmem: number }
-  ) => Generator<unknown, TRet<Uint8Array>, unknown>;
-  const res = mkAsync(
-    (setup: TArg<AsyncSetup>, password: TArg<KDFInput>, salt: TArg<KDFInput>, opts: TArg<O>) => {
-      password = kdfInputToBytes(password, 'password');
-      salt = kdfInputToBytes(salt, 'salt');
-      abytes(password);
-      abytes(salt);
-      const _opts = checkOpts({ __proto__: null, ...defOpts }, opts);
-      const { dkLen, asyncTick, maxmem, onProgress, nextTick } = _opts;
-      anumber(dkLen, 'dkLen');
-      anumber(maxmem, 'maxmem');
-      const _setup = ((opts: TArg<AsyncOpts>) =>
-        setup({ asyncTick, onProgress, nextTick, ...(opts as AsyncOpts) })) as AsyncSetup & {
-        isAsync?: boolean;
-      };
-      // Preserve mkAsync's execution mode so shared-state KDFs only checkpoint async calls.
-      _setup.isAsync = (setup as AsyncSetup & { isAsync?: boolean }).isAsync;
-      return cb(_setup, password, salt, _opts as O & { dkLen: number; maxmem: number });
-    }
-  );
+  ) => Generator<unknown, Uint8Array, unknown>;
+  const res = mkAsync((setup: AsyncSetup, password: KDFInput, salt: KDFInput, opts: O) => {
+    password = kdfInputToBytes(password, 'password');
+    salt = kdfInputToBytes(salt, 'salt');
+    abytes(password);
+    abytes(salt);
+    const _opts = checkOpts({ __proto__: null, ...defOpts }, opts);
+    const { dkLen, asyncTick, maxmem, onProgress, nextTick } = _opts;
+    anumber(dkLen, 'dkLen');
+    anumber(maxmem, 'maxmem');
+    const _setup = ((opts: AsyncOpts) =>
+      setup({ asyncTick, onProgress, nextTick, ...(opts as AsyncOpts) })) as AsyncSetup & {
+      isAsync?: boolean;
+    };
+    // Preserve mkAsync's execution mode so shared-state KDFs only checkpoint async calls.
+    _setup.isAsync = (setup as AsyncSetup & { isAsync?: boolean }).isAsync;
+    return cb(_setup, password, salt, _opts as O & { dkLen: number; maxmem: number });
+  });
   Object.assign(res, {
     getPlatform: () => platform,
     getDefinition: () => definition,
@@ -134,12 +120,12 @@ function mkKDF<O extends KDFOpts>(
  * @returns Installed noble-backed KDF surface.
  */
 export function mkKDFNoble<O extends KDFOpts>(
-  definition: TArg<any>,
-  run: TArg<KDFRun<O>>,
-  runAsync: TArg<KDFRunAsync<O>>,
+  definition: any,
+  run: KDFRun<O>,
+  runAsync: KDFRunAsync<O>,
   platform = 'noble'
-): TRet<KDF<O>> {
-  const checkNobleOpts = (opts: TArg<O>) => {
+): KDF<O> {
+  const checkNobleOpts = (opts: O) => {
     // checkOpts rejects non-object options before we treat them as KDF option fields.
     const checked = checkOpts({}, opts as O) as O & KDFOpts;
     if (checked.nextTick !== undefined) throw new Error('"nextTick" is not supported');
@@ -147,18 +133,18 @@ export function mkKDFNoble<O extends KDFOpts>(
   };
   const runSync = run as KDFRun<O>;
   const runAsyncFn = runAsync as KDFRunAsync<O>;
-  const kdf = ((password: TArg<KDFInput>, salt: TArg<KDFInput>, opts = {} as O) => {
+  const kdf = ((password: KDFInput, salt: KDFInput, opts = {} as O) => {
     return runSync(password, salt, checkNobleOpts(opts));
   }) as KDF<O>;
   Object.assign(kdf, {
-    async: async (password: TArg<KDFInput>, salt: TArg<KDFInput>, opts = {} as O) =>
+    async: async (password: KDFInput, salt: KDFInput, opts = {} as O) =>
       runAsyncFn(password, salt, checkNobleOpts(opts)),
     getPlatform: () => platform,
     getDefinition: () => definition,
   });
   Object.defineProperty(kdf, BRAND, { value: true, enumerable: false });
   brandSet.add(kdf);
-  return Object.freeze(kdf) as TRet<KDF<O>>;
+  return Object.freeze(kdf) as KDF<O>;
 }
 
 type InstallOpts = { onlyMissing?: boolean };
@@ -170,19 +156,19 @@ type Stub<Opts extends KDFOpts> = { install: (impl: KDF<Opts>, opts?: InstallOpt
  * @returns Frozen stub KDF that forwards to the installed implementation once available.
  */
 export function mkKDFStub<Opts extends KDFOpts>(
-  _def_: TArg<(mod: any, deps: any, platform: string) => KDF<Opts>>
-): TRet<KDF<Opts> & Stub<Opts>> {
+  _def_: (mod: any, deps: any, platform: string) => KDF<Opts>
+): KDF<Opts> & Stub<Opts> {
   const _def = _def_ as (mod: any, deps: any, platform: string) => KDF<Opts>;
   let inner: KDF<Opts> | undefined;
-  function checkInner(inner: TArg<KDF<Opts> | undefined>): asserts inner is KDF<Opts> {
+  function checkInner(inner: KDF<Opts> | undefined): asserts inner is KDF<Opts> {
     if (inner === undefined) throw new Error('implementation not installed');
   }
-  const kdf = ((password: TArg<KDFInput>, salt: TArg<KDFInput>, opts = {} as Opts) => {
+  const kdf = ((password: KDFInput, salt: KDFInput, opts = {} as Opts) => {
     checkInner(inner);
     return inner(password, salt, opts);
   }) as KDF<Opts> & Stub<Opts>;
   Object.assign(kdf, {
-    async: async (password: TArg<KDFInput>, salt: TArg<KDFInput>, opts = {} as Opts) => {
+    async: async (password: KDFInput, salt: KDFInput, opts = {} as Opts) => {
       checkInner(inner);
       return inner.async(password, salt, opts);
     },
@@ -194,7 +180,7 @@ export function mkKDFStub<Opts extends KDFOpts>(
       checkInner(inner);
       return inner.getDefinition();
     },
-    install: (impl: TArg<KDF<Opts>>, opts = {} as TArg<InstallOpts>) => {
+    install: (impl: KDF<Opts>, opts = {} as InstallOpts) => {
       const { onlyMissing } = opts as InstallOpts;
       if (onlyMissing !== undefined) abool(onlyMissing);
       if (onlyMissing && inner !== undefined) return;
@@ -206,7 +192,7 @@ export function mkKDFStub<Opts extends KDFOpts>(
       inner = impl as KDF<Opts>;
     },
   });
-  return Object.freeze(kdf) as TRet<KDF<Opts> & Stub<Opts>>;
+  return Object.freeze(kdf) as KDF<Opts> & Stub<Opts>;
 }
 
 /**
@@ -218,7 +204,7 @@ type Types = (typeof AT)[keyof typeof AT];
 
 // RFC 9106 Figure 1 preserves LE32(length(K/X)) even when the optional
 // payload is absent, so undefined maps to an empty byte string here.
-const abytesOrZero = (buf?: TArg<KDFInput>) => {
+const abytesOrZero = (buf?: KDFInput) => {
   if (buf === undefined) return Uint8Array.of();
   return kdfInputToBytes(buf);
 };
@@ -245,7 +231,7 @@ function isU32(num: number) {
   return Number.isSafeInteger(num) && num >= 0 && num < maxUint32;
 }
 
-function argon2Opts(opts: TArg<ArgonOpts>) {
+function argon2Opts(opts: ArgonOpts) {
   const merged: any = {
     __proto__: null,
     version: 0x13,
@@ -287,18 +273,18 @@ export const ARGON2_SYNC_POINTS: number = 4;
 
 function mkArgon2(
   type: Types,
-  modFn: TArg<() => ARGON2>,
-  deps: TArg<{ blake2b: HashInstance<any> }>,
+  modFn: () => ARGON2,
+  deps: { blake2b: HashInstance<any> },
   platform: string,
   definition?: any
-): TRet<KDF<ArgonOpts>> {
+): KDF<ArgonOpts> {
   const { blake2b } = deps;
   let mod: ARGON2;
   // Instantiate the backend lazily once so importing Argon2 surfaces does not build it eagerly.
   const initMod = () => {
     if (mod === undefined) mod = modFn();
   };
-  function Hp(A: TArg<Uint32Array>, dkLen: number) {
+  function Hp(A: Uint32Array, dkLen: number) {
     const A8 = u8(A);
     const T = new Uint32Array(1);
     const T8 = u8(T);
@@ -329,10 +315,10 @@ function mkArgon2(
     // larger Argon2 matrices.
     { dkLen: 32, maxmem: 1024 ** 3 + 1024 },
     function* (
-      setup: TArg<AsyncSetup>,
-      password: TArg<Uint8Array>,
-      salt: TArg<Uint8Array>,
-      opts: TArg<ArgonOpts & { dkLen: number; maxmem: number }>
+      setup: AsyncSetup,
+      password: Uint8Array,
+      salt: Uint8Array,
+      opts: ArgonOpts & { dkLen: number; maxmem: number }
     ) {
       initMod();
       const INDICES = u32(mod.segments.indices);
@@ -410,7 +396,7 @@ function mkArgon2(
         progress = setup({
           total,
           stateBytes: MAX_PARALLEL * checkpointStride * 4,
-          save: (state: TArg<Uint8Array>) => {
+          save: (state: Uint8Array) => {
             if (!savedInput32) savedInput32 = u32(state);
             for (let i = 0; i < MAX_PARALLEL; i++)
               savedInput32.set(
@@ -424,7 +410,7 @@ function mkArgon2(
             for (let i = 0; i < MAX_PARALLEL; i++)
               inputBlocksChunks[i].subarray(0, checkpointStride).fill(0);
           },
-          restore: (state: TArg<Uint8Array>) => {
+          restore: (state: Uint8Array) => {
             if (!savedInput32) savedInput32 = u32(state);
             for (let i = 0; i < MAX_PARALLEL; i++)
               inputBlocksChunks[i]
@@ -436,7 +422,7 @@ function mkArgon2(
         progress = setup({ total });
       }
 
-      const address_chunks = inputBlocksChunks.map((i: TArg<Uint32Array>) => i.subarray(0, 256));
+      const address_chunks = inputBlocksChunks.map((i: Uint32Array) => i.subarray(0, 256));
 
       for (let chunk = 0; chunk < MAX_PARALLEL; chunk++) {
         address_chunks[chunk][6] = mP;
@@ -618,14 +604,11 @@ function mkArgon2(
  * @returns Installed argon2d KDF surface.
  */
 export const mkArgon2d: (
-  modFn: TArg<() => ARGON2>,
-  deps: TArg<{ blake2b: HashInstance<any> }>,
+  modFn: () => ARGON2,
+  deps: { blake2b: HashInstance<any> },
   platform: string,
   definition?: any
-) => TRet<KDF<ArgonOpts>> = /* @__PURE__ */ mkArgon2.bind(
-  null,
-  /* @__PURE__ */ (() => AT.Argon2d)()
-);
+) => KDF<ArgonOpts> = /* @__PURE__ */ mkArgon2.bind(null, /* @__PURE__ */ (() => AT.Argon2d)());
 /** argon2i side-channel-resistant version. */
 /**
  * Build the argon2i KDF for a concrete backend.
@@ -636,14 +619,11 @@ export const mkArgon2d: (
  * @returns Installed argon2i KDF surface.
  */
 export const mkArgon2i: (
-  modFn: TArg<() => ARGON2>,
-  deps: TArg<{ blake2b: HashInstance<any> }>,
+  modFn: () => ARGON2,
+  deps: { blake2b: HashInstance<any> },
   platform: string,
   definition?: any
-) => TRet<KDF<ArgonOpts>> = /* @__PURE__ */ mkArgon2.bind(
-  null,
-  /* @__PURE__ */ (() => AT.Argon2i)()
-);
+) => KDF<ArgonOpts> = /* @__PURE__ */ mkArgon2.bind(null, /* @__PURE__ */ (() => AT.Argon2i)());
 /** argon2id combining i+d, the most popular version from RFC 9106 */
 /**
  * Build the argon2id KDF for a concrete backend.
@@ -654,14 +634,11 @@ export const mkArgon2i: (
  * @returns Installed argon2id KDF surface.
  */
 export const mkArgon2id: (
-  modFn: TArg<() => ARGON2>,
-  deps: TArg<{ blake2b: HashInstance<any> }>,
+  modFn: () => ARGON2,
+  deps: { blake2b: HashInstance<any> },
   platform: string,
   definition?: any
-) => TRet<KDF<ArgonOpts>> = /* @__PURE__ */ mkArgon2.bind(
-  null,
-  /* @__PURE__ */ (() => AT.Argon2id)()
-);
+) => KDF<ArgonOpts> = /* @__PURE__ */ mkArgon2.bind(null, /* @__PURE__ */ (() => AT.Argon2id)());
 
 // PBKDF2 copied from noble-hashes
 // TODO: real target-specific implementation
@@ -679,14 +656,14 @@ export type Pbkdf2Opts = KDFOpts & { c: number };
  * @param hash - hash function used as the PBKDF2 PRF.
  * @returns Installed PBKDF2 surface with sync and async entrypoints.
  */
-export function pbkdf2(hash: TArg<HashInstance<any>>): TRet<KDF<Pbkdf2Opts>> {
+export function pbkdf2(hash: HashInstance<any>): KDF<Pbkdf2Opts> {
   return mkKDF<Pbkdf2Opts>(
     { dkLen: 32, maxmem: 1024 },
     function* (
-      setup: TArg<AsyncSetup>,
-      password: TArg<Uint8Array>,
-      salt: TArg<Uint8Array>,
-      _opts: TArg<Pbkdf2Opts & { dkLen: number; maxmem: number }>
+      setup: AsyncSetup,
+      password: Uint8Array,
+      salt: Uint8Array,
+      _opts: Pbkdf2Opts & { dkLen: number; maxmem: number }
     ) {
       const opts = checkOpts({ dkLen: 32, asyncTick: 10 }, _opts);
       const { c, dkLen } = opts;
@@ -796,11 +773,11 @@ export type ScryptOpts = KDFOpts & {
  * @returns Installed scrypt KDF surface.
  */
 export function mkScrypt(
-  modFn: TArg<() => SCRYPT>,
-  deps: TArg<{ sha256: HashInstance<any> }>,
+  modFn: () => SCRYPT,
+  deps: { sha256: HashInstance<any> },
   platform: string,
   definition?: any
-): TRet<KDF<ScryptOpts>> {
+): KDF<ScryptOpts> {
   const { sha256 } = deps;
   let mod: SCRYPT;
   // Instantiate the backend lazily once so importing scrypt surfaces does not build it eagerly.
@@ -812,10 +789,10 @@ export function mkScrypt(
     // Maxmem - 1GB+1KB by default
     { dkLen: 32, maxmem: 1024 ** 3 + 1024 },
     function* (
-      setup: TArg<AsyncSetup>,
-      password: TArg<Uint8Array>,
-      salt: TArg<Uint8Array>,
-      opts: TArg<ScryptOpts & { dkLen: number; maxmem: number }>
+      setup: AsyncSetup,
+      password: Uint8Array,
+      salt: Uint8Array,
+      opts: ScryptOpts & { dkLen: number; maxmem: number }
     ) {
       initMod();
       const _opts = checkOpts({}, opts);
@@ -871,13 +848,13 @@ export function mkScrypt(
         const progress = setup({
           total: 2 * N * p,
           stateBytes: curState.byteLength,
-          save: (state: TArg<Uint8Array>) => {
+          save: (state: Uint8Array) => {
             if (!savedState32) savedState32 = u32(state);
             savedState32.set(curState);
             mod.segments.output.fill(0);
             mod.segments.xorInput.fill(0);
           },
-          restore: (state: TArg<Uint8Array>) => {
+          restore: (state: Uint8Array) => {
             if (!savedState32) savedState32 = u32(state);
             curState.set(savedState32);
           },

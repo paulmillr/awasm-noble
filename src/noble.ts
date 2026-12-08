@@ -94,15 +94,7 @@ import {
   type BlakeOpts,
 } from './hashes.ts';
 import { mkKDFNoble, type ArgonOpts, type KDF, type ScryptOpts } from './kdf.ts';
-import {
-  abytes,
-  copyBytes,
-  isBytes,
-  type Asyncify,
-  type KDFInput,
-  type TArg,
-  type TRet,
-} from './utils.ts';
+import { abytes, copyBytes, isBytes, type Asyncify, type KDFInput } from './utils.ts';
 export type {
   OutputOpts,
   HashBatchOpts,
@@ -119,56 +111,44 @@ export type {
   Blake3Opts,
   ScryptOpts,
   ArgonOpts,
-  TArg,
-  TRet,
   Asyncify,
   KDFInput,
 };
 
 type MACOpts = { key: Uint8Array } | Uint8Array;
 type SecretBox = (
-  key: TArg<Uint8Array>,
-  nonce: TArg<Uint8Array>
+  key: Uint8Array,
+  nonce: Uint8Array
 ) => {
   seal: Cipher['encrypt'];
   open: Cipher['decrypt'];
 };
 const PLATFORM = 'noble';
-const hash = <Opts>(def: TArg<HashDef<any, Opts>>, impl: any): TRet<HashInstance<Opts>> =>
+const hash = <Opts>(def: HashDef<any, Opts>, impl: any): HashInstance<Opts> =>
   mkHashNoble(def, { hash: impl, create: impl.create }, PLATFORM);
-const cipher = (def: TArg<CipherDef<any>>, impl: any): TRet<CipherFactory> =>
+const cipher = (def: CipherDef<any>, impl: any): CipherFactory =>
   mkCipherNoble(def, impl, PLATFORM);
-const key = (opts: TArg<MACOpts | undefined>) =>
-  (isBytes(opts) ? opts : opts?.key) as TArg<Uint8Array>;
-const mac = <Opts>(
-  def: TArg<HashDef<any, Opts>>,
-  impl: any,
-  stream = true
-): TRet<HashInstance<Opts>> =>
+const key = (opts: MACOpts | undefined) => (isBytes(opts) ? opts : opts?.key) as Uint8Array;
+const mac = <Opts>(def: HashDef<any, Opts>, impl: any, stream = true): HashInstance<Opts> =>
   mkHashNoble(
     def as any,
     {
-      hash: (msg: TArg<Uint8Array>, opts?: TArg<Opts>) =>
-        impl(msg, key(opts as TArg<MACOpts | undefined>)),
-      create: stream
-        ? (opts?: TArg<Opts>) => impl.create(key(opts as TArg<MACOpts | undefined>))
-        : undefined,
+      hash: (msg: Uint8Array, opts?: Opts) => impl(msg, key(opts as MACOpts | undefined)),
+      create: stream ? (opts?: Opts) => impl.create(key(opts as MACOpts | undefined)) : undefined,
     } as any,
     PLATFORM
-  ) as TRet<HashInstance<Opts>>;
-const xor = (fn: any) => (key: TArg<Uint8Array>, nonce: TArg<Uint8Array>, opts?: any) => {
+  ) as HashInstance<Opts>;
+const xor = (fn: any) => (key: Uint8Array, nonce: Uint8Array, opts?: any) => {
   const counter = opts?.counter;
   return {
-    encrypt: (data: TArg<Uint8Array>, output?: TArg<Uint8Array>) =>
-      fn(key, nonce, data, output, counter),
-    decrypt: (data: TArg<Uint8Array>, output?: TArg<Uint8Array>) =>
-      fn(key, nonce, data, output, counter),
+    encrypt: (data: Uint8Array, output?: Uint8Array) => fn(key, nonce, data, output, counter),
+    decrypt: (data: Uint8Array, output?: Uint8Array) => fn(key, nonce, data, output, counter),
   };
 };
-const ofbNative = (key: TArg<Uint8Array>, iv: TArg<Uint8Array>) => {
+const ofbNative = (key: Uint8Array, iv: Uint8Array) => {
   const xk = nobleAes.unsafe.expandKeyLE(key);
   const init = copyBytes(iv);
-  const run = (data: TArg<Uint8Array>) => {
+  const run = (data: Uint8Array) => {
     abytes(data);
     const next = copyBytes(init);
     const out = new Uint8Array(data.length);
@@ -177,7 +157,7 @@ const ofbNative = (key: TArg<Uint8Array>, iv: TArg<Uint8Array>) => {
       const take = Math.min(16, data.length - pos);
       for (let i = 0; i < take; i++) out[pos + i] = data[pos + i] ^ next[i];
     }
-    return out as TRet<Uint8Array>;
+    return out as Uint8Array;
   };
   return { encrypt: run, decrypt: run };
 };
@@ -193,7 +173,7 @@ const ofbNative = (key: TArg<Uint8Array>, iv: TArg<Uint8Array>) => {
  * blake224(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const blake224: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
+export const blake224: HashInstance<BlakeOpts> = /* @__PURE__ */ hash(
   def_blake224,
   nobleBlake1.blake224
 );
@@ -208,7 +188,7 @@ export const blake224: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
  * blake256(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const blake256: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
+export const blake256: HashInstance<BlakeOpts> = /* @__PURE__ */ hash(
   def_blake256,
   nobleBlake1.blake256
 );
@@ -223,7 +203,7 @@ export const blake256: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
  * blake384(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const blake384: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
+export const blake384: HashInstance<BlakeOpts> = /* @__PURE__ */ hash(
   def_blake384,
   nobleBlake1.blake384
 );
@@ -238,7 +218,7 @@ export const blake384: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
  * blake512(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const blake512: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
+export const blake512: HashInstance<BlakeOpts> = /* @__PURE__ */ hash(
   def_blake512,
   nobleBlake1.blake512
 );
@@ -253,7 +233,7 @@ export const blake512: TRet<HashInstance<BlakeOpts>> = /* @__PURE__ */ hash(
  * blake2s(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const blake2s: TRet<HashInstance<Blake2Opts>> = /* @__PURE__ */ hash(
+export const blake2s: HashInstance<Blake2Opts> = /* @__PURE__ */ hash(
   def_blake2s,
   nobleBlake2.blake2s
 );
@@ -268,7 +248,7 @@ export const blake2s: TRet<HashInstance<Blake2Opts>> = /* @__PURE__ */ hash(
  * blake2b(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const blake2b: TRet<HashInstance<Blake2Opts>> = /* @__PURE__ */ hash(
+export const blake2b: HashInstance<Blake2Opts> = /* @__PURE__ */ hash(
   def_blake2b,
   nobleBlake2.blake2b
 );
@@ -283,7 +263,7 @@ export const blake2b: TRet<HashInstance<Blake2Opts>> = /* @__PURE__ */ hash(
  * blake3(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const blake3: TRet<HashInstance<Blake3Opts>> = /* @__PURE__ */ hash(
+export const blake3: HashInstance<Blake3Opts> = /* @__PURE__ */ hash(
   def_blake3,
   nobleBlake3.blake3
 );
@@ -298,7 +278,7 @@ export const blake3: TRet<HashInstance<Blake3Opts>> = /* @__PURE__ */ hash(
  * md5(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const md5: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(def_md5, nobleLegacy.md5);
+export const md5: HashInstance<undefined> = /* @__PURE__ */ hash(def_md5, nobleLegacy.md5);
 /**
  * Noble RIPEMD-160 hash.
  * @param msg - message to hash.
@@ -310,7 +290,7 @@ export const md5: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(def_md5, 
  * ripemd160(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const ripemd160: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const ripemd160: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_ripemd160,
   nobleLegacy.ripemd160
 );
@@ -325,7 +305,7 @@ export const ripemd160: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha1(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha1: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(def_sha1, nobleLegacy.sha1);
+export const sha1: HashInstance<undefined> = /* @__PURE__ */ hash(def_sha1, nobleLegacy.sha1);
 /**
  * Noble SHA2-224 hash.
  * @param msg - message to hash.
@@ -337,10 +317,7 @@ export const sha1: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(def_sha1
  * sha224(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
-  def_sha224,
-  nobleSha2.sha224
-);
+export const sha224: HashInstance<undefined> = /* @__PURE__ */ hash(def_sha224, nobleSha2.sha224);
 /**
  * Noble SHA2-256 hash.
  * @param msg - message to hash.
@@ -352,10 +329,7 @@ export const sha224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha256(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
-  def_sha256,
-  nobleSha2.sha256
-);
+export const sha256: HashInstance<undefined> = /* @__PURE__ */ hash(def_sha256, nobleSha2.sha256);
 /**
  * Noble SHA2-384 hash.
  * @param msg - message to hash.
@@ -367,10 +341,7 @@ export const sha256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha384(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha384: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
-  def_sha384,
-  nobleSha2.sha384
-);
+export const sha384: HashInstance<undefined> = /* @__PURE__ */ hash(def_sha384, nobleSha2.sha384);
 /**
  * Noble SHA2-512/224 hash.
  * @param msg - message to hash.
@@ -382,7 +353,7 @@ export const sha384: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha512_224(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha512_224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const sha512_224: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_sha512_224,
   nobleSha2.sha512_224
 );
@@ -397,7 +368,7 @@ export const sha512_224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha512_256(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha512_256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const sha512_256: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_sha512_256,
   nobleSha2.sha512_256
 );
@@ -412,10 +383,7 @@ export const sha512_256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha512(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha512: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
-  def_sha512,
-  nobleSha2.sha512
-);
+export const sha512: HashInstance<undefined> = /* @__PURE__ */ hash(def_sha512, nobleSha2.sha512);
 /**
  * Noble SHA3-224 hash.
  * @param msg - message to hash.
@@ -427,7 +395,7 @@ export const sha512: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha3_224(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha3_224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const sha3_224: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_sha3_224,
   nobleSha3.sha3_224
 );
@@ -442,7 +410,7 @@ export const sha3_224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha3_256(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha3_256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const sha3_256: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_sha3_256,
   nobleSha3.sha3_256
 );
@@ -457,7 +425,7 @@ export const sha3_256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha3_384(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha3_384: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const sha3_384: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_sha3_384,
   nobleSha3.sha3_384
 );
@@ -472,7 +440,7 @@ export const sha3_384: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * sha3_512(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const sha3_512: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const sha3_512: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_sha3_512,
   nobleSha3.sha3_512
 );
@@ -487,7 +455,7 @@ export const sha3_512: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * keccak_224(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const keccak_224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const keccak_224: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_keccak_224,
   nobleSha3.keccak_224
 );
@@ -502,7 +470,7 @@ export const keccak_224: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * keccak_256(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const keccak_256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const keccak_256: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_keccak_256,
   nobleSha3.keccak_256
 );
@@ -517,7 +485,7 @@ export const keccak_256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * keccak_384(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const keccak_384: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const keccak_384: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_keccak_384,
   nobleSha3.keccak_384
 );
@@ -532,7 +500,7 @@ export const keccak_384: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * keccak_512(new Uint8Array([1, 2, 3]));
  * ```
  */
-export const keccak_512: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const keccak_512: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_keccak_512,
   nobleSha3.keccak_512
 );
@@ -547,7 +515,7 @@ export const keccak_512: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * shake128(new Uint8Array([1, 2, 3]), { dkLen: 32 });
  * ```
  */
-export const shake128: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const shake128: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_shake128,
   nobleSha3.shake128
 );
@@ -562,7 +530,7 @@ export const shake128: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * shake256(new Uint8Array([1, 2, 3]), { dkLen: 32 });
  * ```
  */
-export const shake256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const shake256: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_shake256,
   nobleSha3.shake256
 );
@@ -577,7 +545,7 @@ export const shake256: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * shake128_32(new Uint8Array([1, 2, 3]), { dkLen: 32 });
  * ```
  */
-export const shake128_32: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const shake128_32: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_shake128_32,
   nobleSha3.shake128_32
 );
@@ -592,7 +560,7 @@ export const shake128_32: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * shake256_64(new Uint8Array([1, 2, 3]), { dkLen: 64 });
  * ```
  */
-export const shake256_64: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
+export const shake256_64: HashInstance<undefined> = /* @__PURE__ */ hash(
   def_shake256_64,
   nobleSha3.shake256_64
 );
@@ -608,7 +576,7 @@ export const shake256_64: TRet<HashInstance<undefined>> = /* @__PURE__ */ hash(
  * poly1305(new Uint8Array([1, 2, 3]), { key: new Uint8Array(32) });
  * ```
  */
-export const poly1305: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
+export const poly1305: HashInstance<MACOpts> = /* @__PURE__ */ mac(
   def_poly1305,
   noblePoly.poly1305,
   false
@@ -624,11 +592,7 @@ export const poly1305: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
  * cmac(new Uint8Array([1, 2, 3]), { key: new Uint8Array(16) });
  * ```
  */
-export const cmac: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
-  def_cmac,
-  nobleAes.cmac,
-  false
-);
+export const cmac: HashInstance<MACOpts> = /* @__PURE__ */ mac(def_cmac, nobleAes.cmac, false);
 /**
  * Noble GHASH MAC.
  * @param msg - message to authenticate.
@@ -640,7 +604,7 @@ export const cmac: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
  * ghash(new Uint8Array([1, 2, 3]), { key: new Uint8Array(16) });
  * ```
  */
-export const ghash: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
+export const ghash: HashInstance<MACOpts> = /* @__PURE__ */ mac(
   def_ghash,
   noblePolyval.ghash,
   false
@@ -656,7 +620,7 @@ export const ghash: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
  * polyval(new Uint8Array([1, 2, 3]), { key: new Uint8Array(16) });
  * ```
  */
-export const polyval: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
+export const polyval: HashInstance<MACOpts> = /* @__PURE__ */ mac(
   def_polyval,
   noblePolyval.polyval,
   false
@@ -673,7 +637,7 @@ export const polyval: TRet<HashInstance<MACOpts>> = /* @__PURE__ */ mac(
  * ctr(new Uint8Array(16), new Uint8Array(16));
  * ```
  */
-export const ctr: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_ctr, nobleAes.ctr);
+export const ctr: CipherFactory = /* @__PURE__ */ cipher(def_ctr, nobleAes.ctr);
 /**
  * Noble AES-CBC cipher factory.
  * @param key - secret key bytes.
@@ -685,7 +649,7 @@ export const ctr: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_ctr, nobleAes
  * cbc(new Uint8Array(16), new Uint8Array(16));
  * ```
  */
-export const cbc: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_cbc, nobleAes.cbc);
+export const cbc: CipherFactory = /* @__PURE__ */ cipher(def_cbc, nobleAes.cbc);
 /**
  * Noble AES-OFB cipher factory.
  * @param key - secret key bytes.
@@ -697,7 +661,7 @@ export const cbc: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_cbc, nobleAes
  * ofb(new Uint8Array(16), new Uint8Array(16));
  * ```
  */
-export const ofb: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_ofb, ofbNative);
+export const ofb: CipherFactory = /* @__PURE__ */ cipher(def_ofb, ofbNative);
 /**
  * Noble AES-CFB cipher factory.
  * @param key - secret key bytes.
@@ -709,7 +673,7 @@ export const ofb: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_ofb, ofbNativ
  * cfb(new Uint8Array(16), new Uint8Array(16));
  * ```
  */
-export const cfb: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_cfb, nobleAes.cfb);
+export const cfb: CipherFactory = /* @__PURE__ */ cipher(def_cfb, nobleAes.cfb);
 /**
  * Noble AES-ECB cipher factory.
  * @param key - secret key bytes.
@@ -721,7 +685,7 @@ export const cfb: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_cfb, nobleAes
  * ecb(new Uint8Array(16));
  * ```
  */
-export const ecb: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_ecb, nobleAes.ecb);
+export const ecb: CipherFactory = /* @__PURE__ */ cipher(def_ecb, nobleAes.ecb);
 /**
  * Noble AES-GCM cipher factory.
  * @param key - secret key bytes.
@@ -733,7 +697,7 @@ export const ecb: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_ecb, nobleAes
  * gcm(new Uint8Array(16), new Uint8Array(12));
  * ```
  */
-export const gcm: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_gcm, nobleAes.gcm);
+export const gcm: CipherFactory = /* @__PURE__ */ cipher(def_gcm, nobleAes.gcm);
 /**
  * Noble AES-GCM-SIV cipher factory.
  * @param key - secret key bytes.
@@ -745,7 +709,7 @@ export const gcm: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_gcm, nobleAes
  * gcmsiv(new Uint8Array(16), new Uint8Array(12));
  * ```
  */
-export const gcmsiv: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_gcmsiv, nobleAes.gcmsiv);
+export const gcmsiv: CipherFactory = /* @__PURE__ */ cipher(def_gcmsiv, nobleAes.gcmsiv);
 /**
  * Noble AES-SIV cipher factory.
  * @param key - secret key bytes.
@@ -757,7 +721,7 @@ export const gcmsiv: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_gcmsiv, no
  * aessiv(new Uint8Array(32));
  * ```
  */
-export const aessiv: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_aessiv, nobleAes.aessiv);
+export const aessiv: CipherFactory = /* @__PURE__ */ cipher(def_aessiv, nobleAes.aessiv);
 /**
  * Noble AES-KW cipher factory.
  * @param key - secret key bytes.
@@ -769,7 +733,7 @@ export const aessiv: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_aessiv, no
  * aeskw(new Uint8Array(16));
  * ```
  */
-export const aeskw: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_aeskw, nobleAes.aeskw);
+export const aeskw: CipherFactory = /* @__PURE__ */ cipher(def_aeskw, nobleAes.aeskw);
 /**
  * Noble AES-KWP cipher factory.
  * @param key - secret key bytes.
@@ -781,7 +745,7 @@ export const aeskw: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_aeskw, nobl
  * aeskwp(new Uint8Array(16));
  * ```
  */
-export const aeskwp: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_aeskwp, nobleAes.aeskwp);
+export const aeskwp: CipherFactory = /* @__PURE__ */ cipher(def_aeskwp, nobleAes.aeskwp);
 /**
  * Noble Salsa20 stream cipher factory.
  * @param key - secret key bytes.
@@ -793,7 +757,7 @@ export const aeskwp: TRet<CipherFactory> = /* @__PURE__ */ cipher(def_aeskwp, no
  * salsa20(new Uint8Array(32), new Uint8Array(8));
  * ```
  */
-export const salsa20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const salsa20: CipherFactory = /* @__PURE__ */ cipher(
   def_salsa20,
   /* @__PURE__ */ xor(nobleSalsa.salsa20)
 );
@@ -808,7 +772,7 @@ export const salsa20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * xsalsa20(new Uint8Array(32), new Uint8Array(24));
  * ```
  */
-export const xsalsa20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const xsalsa20: CipherFactory = /* @__PURE__ */ cipher(
   def_xsalsa20,
   /* @__PURE__ */ xor(nobleSalsa.xsalsa20)
 );
@@ -823,7 +787,7 @@ export const xsalsa20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * chacha8(new Uint8Array(32), new Uint8Array(12));
  * ```
  */
-export const chacha8: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const chacha8: CipherFactory = /* @__PURE__ */ cipher(
   def_chacha8,
   /* @__PURE__ */ xor(nobleChacha.chacha8)
 );
@@ -838,7 +802,7 @@ export const chacha8: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * chacha12(new Uint8Array(32), new Uint8Array(12));
  * ```
  */
-export const chacha12: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const chacha12: CipherFactory = /* @__PURE__ */ cipher(
   def_chacha12,
   /* @__PURE__ */ xor(nobleChacha.chacha12)
 );
@@ -853,7 +817,7 @@ export const chacha12: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * chacha20(new Uint8Array(32), new Uint8Array(12));
  * ```
  */
-export const chacha20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const chacha20: CipherFactory = /* @__PURE__ */ cipher(
   def_chacha20,
   /* @__PURE__ */ xor(nobleChacha.chacha20)
 );
@@ -868,7 +832,7 @@ export const chacha20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * chacha20orig(new Uint8Array(32), new Uint8Array(8));
  * ```
  */
-export const chacha20orig: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const chacha20orig: CipherFactory = /* @__PURE__ */ cipher(
   def_chacha20orig,
   /* @__PURE__ */ xor(nobleChacha.chacha20orig)
 );
@@ -883,7 +847,7 @@ export const chacha20orig: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * xchacha20(new Uint8Array(32), new Uint8Array(24));
  * ```
  */
-export const xchacha20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const xchacha20: CipherFactory = /* @__PURE__ */ cipher(
   def_xchacha20,
   /* @__PURE__ */ xor(nobleChacha.xchacha20)
 );
@@ -898,7 +862,7 @@ export const xchacha20: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * chacha20poly1305(new Uint8Array(32), new Uint8Array(12));
  * ```
  */
-export const chacha20poly1305: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const chacha20poly1305: CipherFactory = /* @__PURE__ */ cipher(
   def_chacha20poly1305,
   nobleChacha.chacha20poly1305
 );
@@ -913,7 +877,7 @@ export const chacha20poly1305: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * xchacha20poly1305(new Uint8Array(32), new Uint8Array(24));
  * ```
  */
-export const xchacha20poly1305: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const xchacha20poly1305: CipherFactory = /* @__PURE__ */ cipher(
   def_xchacha20poly1305,
   nobleChacha.xchacha20poly1305
 );
@@ -928,7 +892,7 @@ export const xchacha20poly1305: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * xsalsa20poly1305(new Uint8Array(32), new Uint8Array(24));
  * ```
  */
-export const xsalsa20poly1305: TRet<CipherFactory> = /* @__PURE__ */ cipher(
+export const xsalsa20poly1305: CipherFactory = /* @__PURE__ */ cipher(
   def_xsalsa20poly1305,
   nobleSalsa.xsalsa20poly1305
 );
@@ -943,7 +907,7 @@ export const xsalsa20poly1305: TRet<CipherFactory> = /* @__PURE__ */ cipher(
  * secretbox(new Uint8Array(32), new Uint8Array(24));
  * ```
  */
-export const secretbox: TRet<SecretBox> = (key: TArg<Uint8Array>, nonce: TArg<Uint8Array>) => {
+export const secretbox: SecretBox = (key: Uint8Array, nonce: Uint8Array) => {
   const xs = xsalsa20poly1305(key, nonce);
   return { seal: xs.encrypt, open: xs.decrypt };
 };

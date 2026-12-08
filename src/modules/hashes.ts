@@ -23,7 +23,7 @@ import {
   type UnsignedType,
 } from '@awasm/compiler/types.js';
 import * as constants from '../constants.ts';
-import { CHUNKS, getLanes, MIN_PER_THREAD, readMSG, type TArg } from './utils.ts';
+import { CHUNKS, getLanes, MIN_PER_THREAD, readMSG } from './utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
 const _8n = /* @__PURE__ */ BigInt(8);
@@ -1345,7 +1345,7 @@ function blakeFn<N extends UnsignedType, G = unknown>(
   T: GetOps<N, G> & OpsFnForType<UnsignedType, Val<N, G>, Shift, Val<MaskType<N>, G>>,
   rounds: number,
   shifts: number[],
-  sigma: TArg<Uint8Array>,
+  sigma: Uint8Array,
   V: Val<N, G>[],
   MSG: Val<N, G>[],
   TBL?: Val<N, G>[]

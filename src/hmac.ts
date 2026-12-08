@@ -3,19 +3,19 @@
  * @module
  */
 import type { HashInstance, HashStream } from './hashes-abstract.ts';
-import { abytes, ahash, aoutput, clean, type TArg, type TRet } from './utils.ts';
+import { abytes, ahash, aoutput, clean } from './utils.ts';
 
 /** Streaming HMAC helper returned by `hmac.create(...)`. */
 export interface HMACStream {
   /** Whether the underlying hash supports extendable output. */
   canXOF: boolean;
   /** Absorb another message chunk into the MAC state. */
-  update(msg: TArg<Uint8Array>): HMACStream;
+  update(msg: Uint8Array): HMACStream;
   /**
    * Finalize and return the authentication tag.
    * @returns Authentication tag bytes.
    */
-  digest(): TRet<Uint8Array>;
+  digest(): Uint8Array;
   /** Wipe internal state and make the instance unusable. */
   destroy(): void;
   /** Clone the current state into a new or provided stream instance. */
@@ -26,7 +26,7 @@ export interface HMACStream {
    * Finalize directly into the provided output buffer.
    * @param buf - output buffer for the authentication tag.
    */
-  digestInto(buf: TArg<Uint8Array>): void;
+  digestInto(buf: Uint8Array): void;
   /** Underlying hash block length in bytes. */
   blockLen: number;
   /** Authentication tag length in bytes. */
@@ -115,12 +115,8 @@ class HMAC<T extends HashStream<any>> {
 }
 
 type HmacFn = {
-  (
-    hash: TArg<HashInstance<any>>,
-    key: TArg<Uint8Array>,
-    message: TArg<Uint8Array>
-  ): TRet<Uint8Array>;
-  create(hash: TArg<HashInstance<any>>, key: TArg<Uint8Array>): HMACStream;
+  (hash: HashInstance<any>, key: Uint8Array, message: Uint8Array): Uint8Array;
+  create(hash: HashInstance<any>, key: Uint8Array): HMACStream;
 };
 
 /**
@@ -137,16 +133,10 @@ type HmacFn = {
  * const mac = hmac(sha256, new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6]));
  * ```
  */
-export const hmac: TRet<HmacFn> = /* @__PURE__ */ (() => {
-  const fn = ((
-    hash: TArg<HashInstance<any>>,
-    key: TArg<Uint8Array>,
-    message: TArg<Uint8Array>
-  ): TRet<Uint8Array> =>
-    new HMAC<any>(hash as HashInstance<any>, key)
-      .update(message)
-      .digest() as TRet<Uint8Array>) as TRet<HmacFn>;
-  fn.create = (hash: TArg<HashInstance<any>>, key: TArg<Uint8Array>) =>
+export const hmac: HmacFn = /* @__PURE__ */ (() => {
+  const fn = ((hash: HashInstance<any>, key: Uint8Array, message: Uint8Array): Uint8Array =>
+    new HMAC<any>(hash as HashInstance<any>, key).update(message).digest() as Uint8Array) as HmacFn;
+  fn.create = (hash: HashInstance<any>, key: Uint8Array) =>
     new HMAC<any>(hash as HashInstance<any>, key) as HMACStream;
   return fn;
 })();
