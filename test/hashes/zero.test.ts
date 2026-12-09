@@ -40,6 +40,8 @@ const runHash = (name: string, fn: any, check: () => void) => {
     check();
     fn.create(key).update(msg.subarray(0, 41)).update(msg.subarray(41)).digest();
     check();
+    fn.parallel([msg, msg, msg, msg, msg], key);
+    check();
     return;
   }
   fn(msg);
@@ -47,6 +49,8 @@ const runHash = (name: string, fn: any, check: () => void) => {
   fn.chunks([msg.subarray(0, 37), msg.subarray(37)]);
   check();
   fn.create().update(msg.subarray(0, 41)).update(msg.subarray(41)).digest();
+  check();
+  fn.parallel([msg, msg, msg, msg, msg]);
   check();
 };
 
