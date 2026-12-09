@@ -2062,29 +2062,35 @@ export function genBlake3(_type: TypeName, _opts = {}) {
       chunksDone.mut.add(u64.const(1));
       stackPos.set(u32.add(curStackPos, u32.const(1))); // stackPos++;
     })
-    .fn('pushSubtree64', ['u32'], 'void', (f, batchPos) => {
-      if (!f.flags.threads) return;
-      const { u32, u64 } = f.types;
-      const { chunksDone, stackPos } = f.memory.state[batchPos];
-      const nextChunks = u64.add(chunksDone.get(), u64.const(64));
-      let [_c, curStackPos] = f.forLoop(
-        [u64.shr(nextChunks, 6), stackPos.get()],
-        (c, curStackPos) =>
-          u32.and(u32.ne(curStackPos, u32.const(0)), u64.eqz(u64.and(c, u64.const(1)))),
-        (c, curStackPos) => [u64.shr(c, 1), curStackPos],
-        (c, curStackPos) => {
-          curStackPos = u32.sub(curStackPos, u32.const(1));
-          f.functions.compressParents.call(batchPos, curStackPos, curStackPos);
-          return [c, curStackPos];
-        }
-      );
-      chunksDone.set(nextChunks);
-      stackPos.set(u32.add(curStackPos, u32.const(1)));
-    })
+    .fn(
+      'pushSubtree64',
+      ['u32'],
+      'void',
+      (f, batchPos) => {
+        if (!f.flags.threads) return;
+        const { u32, u64 } = f.types;
+        const { chunksDone, stackPos } = f.memory.state[batchPos];
+        const nextChunks = u64.add(chunksDone.get(), u64.const(64));
+        let [_c, curStackPos] = f.forLoop(
+          [u64.shr(nextChunks, 6), stackPos.get()],
+          (c, curStackPos) =>
+            u32.and(u32.ne(curStackPos, u32.const(0)), u64.eqz(u64.and(c, u64.const(1)))),
+          (c, curStackPos) => [u64.shr(c, 1), curStackPos],
+          (c, curStackPos) => {
+            curStackPos = u32.sub(curStackPos, u32.const(1));
+            f.functions.compressParents.call(batchPos, curStackPos, curStackPos);
+            return [c, curStackPos];
+          }
+        );
+        chunksDone.set(nextChunks);
+        stackPos.set(u32.add(curStackPos, u32.const(1)));
+      },
+      { export: false }
+    )
     // Reduces aligned 64-chunk subtrees in stackBuffer in-place across worker threads.
     .batchFn(
       'reduceSubtrees',
-      { lanes: 1, perThread: 64 },
+      { lanes: 1, perThread: 64, export: false },
       ['u32', 'u32'],
       (f, _lanes, subtreeIdx, _perBatch, batchPos, lead) => {
         if (!f.flags.threads) return;
