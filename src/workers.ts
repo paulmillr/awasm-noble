@@ -82,7 +82,17 @@ export class WorkerPool {
     let mask = 0;
     // Generated worker_pool.js assigns worker ids from 1, so bit 0 is not a worker.
     for (let i = 0; i < this.mod.workers.length; i++) mask |= 1 << (i + 1);
-    return mask;
+    return mask >>> 0;
+  }
+  private expectedWorkers(): number {
+    let W =
+      typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+        ? navigator.hardwareConcurrency
+        : 4;
+    const proc = (globalThis as any).process;
+    const envW = typeof proc !== 'undefined' && +proc.env.AWASM_WORKERS;
+    if (envW) W = Math.min(W, envW);
+    return Math.max(0, Math.min(W, 32) - 1);
   }
   _fmtMask(mask: number): string {
     return mask.toString(2).padStart(32, '0');
@@ -114,19 +124,13 @@ export class WorkerPool {
   //   this.limit = limit;
   // }
   async waitOnline(): Promise<void> {
-    for (;;) {
-      const online = this.mod._worker_online();
+    const expected = this.expectedWorkers();
+    for (let tries = 0; ; tries++) {
+      const online = this.mod._worker_online() >>> 0;
       const mask = this.workerMask();
-      // console.log(
-      //   'WAIT ONLINE',
-      //   this.fmtMask(online),
-      //   this.fmtMask(mask),
-      //   this.fmtMask(mask ^ online)
-      // );
-      //const x = P.array(32, P.struct({ pending: P.U32LE, installed: P.U32LE }));
-      //console.log('TTT', x.decode(this.mod.segments.registry));
-      if (online === mask) break;
-      await sleep(100);
+      if (mask !== 0 && online === mask) break;
+      if (expected === 0 || (mask === 0 && tries >= 25)) break;
+      await sleep(20);
     }
   }
   start(): void {

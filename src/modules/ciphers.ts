@@ -19,9 +19,8 @@ import type {
 import { array, Module, struct } from '@awasm/compiler/module.js';
 import type { TypeName } from '@awasm/compiler/types.js';
 import {
-  GHASH_QM8_ENTRIES,
-  ghashBlocks2Tier,
   ghashOutVec,
+  ghashParallelOps,
   ghashResetTable,
   ghashState,
   ghashTableSpec,
@@ -45,7 +44,8 @@ const BLOCK_LEN = 64;
 // next 16-byte boundary before final length words, so macUpdate() rounds by 16.
 const MAC_BLOCK_LEN = 16;
 const ARX_BLOCKS = CHUNKS;
-const MAC_BLOCKS = CHUNKS;
+// 10 MiB AEAD buffer (4x 16-byte MAC blocks per 64-byte ARX block) matches chacha20 & aes_gcm.
+const MAC_BLOCKS = CHUNKS * 4;
 // Reindex the same backing store from 4-word MAC rows into 16-word ARX blocks for keystream XOR.
 const ARX_MAC_BLOCKS = /* @__PURE__ */ (() => MAC_BLOCKS / 4)();
 type ArxState = StructSpec<{
@@ -549,7 +549,7 @@ export const genSalsaAead = (type: TypeName, opts: { rounds: number }) => {
       f.memory.derive.as8().zero();
       f.memory.buffer.as8().range(0, maxWritten).fill(0);
     })
-    .use(poly1305Ops(false))
+    .use(poly1305Ops(false, MAC_BLOCKS))
     .fn('aadInit', [], 'void', (f) => {
       const { u64 } = f.types;
       f.memory.state.aadLen.set(u64.const(0));
@@ -675,7 +675,7 @@ export const genChachaAead = (type: TypeName, opts: { rounds: number }) => {
       f.memory.derive.as8().zero();
       f.memory.buffer.as8().range(0, maxWritten).fill(0);
     })
-    .use(poly1305Ops(false))
+    .use(poly1305Ops(false, MAC_BLOCKS))
     .batchFn(
       'process',
       { lanes: getLanes(type), perThread: MIN_PER_THREAD },
@@ -2268,19 +2268,9 @@ export const genAesGcm = (_type: TypeName, _opts: {}) => {
         buf8.range(start, u32.add(start, left)).fill(0);
       });
     })
+    .use(ghashParallelOps('ghash', AES_BLOCKS))
     .fn('ghashBlocks', ['u32'], 'void', (f, blocks) => {
-      const table = f.memory.ghashTable.data.reshape(GHASH_QM8_ENTRIES);
-      const buffer = f.memory.buffer.as('u32x4').reshape(AES_BLOCKS);
-      ghashBlocks2Tier(
-        f,
-        blocks,
-        buffer,
-        f.memory.state.ghash.y,
-        f.memory.state.ghash.h,
-        table,
-        f.memory.ghashTable.mode,
-        'ghash'
-      );
+      f.functions._ghashBlocks.call(blocks);
     })
     .fn('gcmInitJ0', [], 'void', (f) => {
       const { u32 } = f.types;
@@ -2460,6 +2450,7 @@ export const genAesGcmSiv = (_type: TypeName, _opts: {}) => {
       ghashResetTable(f, f.memory.ghashTable.mode, f.memory.ghashTable.data);
       f.memory.buffer.as8().range(0, maxWritten).fill(0);
     })
+    .use(ghashParallelOps('polyval', AES_BLOCKS))
     .fn('polyBlocks', ['u32', 'u32', 'u32'], 'void', (f, blocks, isLast, left) => {
       const { u32 } = f.types;
       f.ifElse(u32.and(isLast, u32.ne(left, u32.const(0))), [], () => {
@@ -2467,18 +2458,7 @@ export const genAesGcmSiv = (_type: TypeName, _opts: {}) => {
         const start = u32.sub(u32.mul(blocks, u32.const(AES_BLOCK_LEN)), left);
         buf8.range(start, u32.add(start, left)).fill(0);
       });
-      const table = f.memory.ghashTable.data.reshape(GHASH_QM8_ENTRIES);
-      const buffer = f.memory.buffer.as('u32x4').reshape(AES_BLOCKS);
-      ghashBlocks2Tier(
-        f,
-        blocks,
-        buffer,
-        f.memory.state.ghash.y,
-        f.memory.state.ghash.h,
-        table,
-        f.memory.ghashTable.mode,
-        'polyval'
-      );
+      f.functions._ghashBlocks.call(blocks);
     })
     .fn(
       '_aesEnc1',

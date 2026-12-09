@@ -445,7 +445,7 @@ export function genSha2<T extends UnsignedType>(
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
+      { lanes: getLanes(type), perThread: MIN_PER_THREAD, simdPrefer: type !== 'u64' },
       ['u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks) => {
         const blocks = perBatch;
@@ -1064,7 +1064,7 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
+      { lanes: getLanes(type), perThread: MIN_PER_THREAD, simdPrefer: false },
       ['u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks) => {
         const blocks = perBatch;
@@ -1725,7 +1725,7 @@ export function genBlake2<T extends UnsignedType>(
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
+      { lanes: getLanes(type), perThread: MIN_PER_THREAD, simdPrefer: type !== 'u64' },
       ['u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, maxBlocks, blockLen, isLast, left, padBlocks) => {
         const N = perBatch;
@@ -2062,6 +2062,66 @@ export function genBlake3(_type: TypeName, _opts = {}) {
       chunksDone.mut.add(u64.const(1));
       stackPos.set(u32.add(curStackPos, u32.const(1))); // stackPos++;
     })
+    .fn('pushSubtree64', ['u32'], 'void', (f, batchPos) => {
+      if (!f.flags.threads) return;
+      const { u32, u64 } = f.types;
+      const { chunksDone, stackPos } = f.memory.state[batchPos];
+      const nextChunks = u64.add(chunksDone.get(), u64.const(64));
+      let [_c, curStackPos] = f.forLoop(
+        [u64.shr(nextChunks, 6), stackPos.get()],
+        (c, curStackPos) =>
+          u32.and(u32.ne(curStackPos, u32.const(0)), u64.eqz(u64.and(c, u64.const(1)))),
+        (c, curStackPos) => [u64.shr(c, 1), curStackPos],
+        (c, curStackPos) => {
+          curStackPos = u32.sub(curStackPos, u32.const(1));
+          f.functions.compressParents.call(batchPos, curStackPos, curStackPos);
+          return [c, curStackPos];
+        }
+      );
+      chunksDone.set(nextChunks);
+      stackPos.set(u32.add(curStackPos, u32.const(1)));
+    })
+    // Reduces aligned 64-chunk subtrees in stackBuffer in-place across worker threads.
+    .batchFn(
+      'reduceSubtrees',
+      { lanes: 1, perThread: 64 },
+      ['u32', 'u32'],
+      (f, _lanes, subtreeIdx, _perBatch, batchPos, lead) => {
+        if (!f.flags.threads) return;
+        const { u32 } = f.types;
+        const T = f.types[type];
+        const { iv, flags } = f.memory.state[batchPos];
+        const pFlags = u32.or(flags.get(), u32.const(constants.B3_Flags.PARENT));
+        const ivVals = iv.get();
+        const base = u32.add(lead, u32.shl(subtreeIdx, 6));
+        const sb = f.memory.stackBuffer;
+        f.forLoop(
+          [u32.const(32)],
+          (pairs) => u32.ne(pairs, u32.const(0)),
+          (pairs) => [u32.shr(pairs, 1)],
+          (pairs) => {
+            f.doN([], pairs, (i) => {
+              const lIdx = u32.add(base, u32.shl(i, 1));
+              const rIdx = u32.add(lIdx, u32.const(1));
+              const MSG = [...readMSG(f, sb[lIdx]), ...readMSG(f, sb[rIdx])];
+              let V: Val<'u32'>[] = [...ivVals];
+              for (let k = 0; k < 4; k++) V[8 + k] = T.const(IV[k]);
+              V[12] = u32.const(0);
+              V[13] = u32.const(0);
+              V[14] = u32.const(blockLen);
+              V[15] = pFlags;
+              V = f.flags.native64bit
+                ? (f.functions._b3Perm.call(...([...V, ...MSG] as any)) as Val<'u32'>[])
+                : blakeFn(T, rounds, shifts, sigma, V, MSG);
+              for (let k = 0; k < 8; k++) V[k] = T.xor(V[k], V[8 + k]);
+              sb[u32.add(base, i)].set(V.slice(0, 8));
+              return [];
+            });
+            return [pairs];
+          }
+        );
+      }
+    )
     // processes single hash in parallel: only full chunks
     .batchFn(
       'proccessChunksSequential',
@@ -2385,13 +2445,73 @@ export function genBlake3(_type: TypeName, _opts = {}) {
                     );
                     // at this point we have blockChunks inside stackBuf
                     const stackBuffer = f.memory.stackBuffer;
-                    f.doN([], blockChunks, (i) => {
-                      const curBuf = readMSG(f, stackBuffer[i]);
-                      stack[stackPos.get()].set(curBuf);
-                      const isLast2 = u32.and(isLast, u32.eq(i, lastChunkPos));
-                      f.functions.compressParentsFull.call(batchPos, isLast2);
-                      return [];
-                    });
+                    if (f.flags.threads) {
+                      const { u64 } = f.types;
+                      const rem64 = u32.and(u64.toN('u32', STATE.chunksDone.get()), u32.const(63));
+                      const lead0 = u32.and(u32.sub(u32.const(64), rem64), u32.const(63));
+                      const lead = u32.min(lead0, blockChunks);
+                      const afterLead = u32.sub(blockChunks, lead);
+                      // Reserve at least 1 final chunk when finalizing so ROOT handling stays in compressParentsFull.
+                      const reserve = u32.and(
+                        isLast,
+                        u32.eqz(blocksLeft),
+                        u32.ne(afterLead, u32.const(0))
+                      );
+                      const avail = u32.sub(afterLead, reserve);
+                      const subtrees = u32.shr(avail, 6);
+                      f.ifElse(
+                        u32.ge(subtrees, u32.const(2)),
+                        [],
+                        () => {
+                          f.doN([], lead, (i) => {
+                            const curBuf = readMSG(f, stackBuffer[i]);
+                            stack[stackPos.get()].set(curBuf);
+                            f.functions.compressParentsFull.call(batchPos, u32.const(0));
+                            return [];
+                          });
+                          f.functions.reduceSubtrees.call(
+                            u32.const(0),
+                            subtrees,
+                            u32.const(64),
+                            batchPos,
+                            lead
+                          );
+                          f.doN([], subtrees, (t) => {
+                            const curBuf = readMSG(f, stackBuffer[u32.add(lead, u32.shl(t, 6))]);
+                            stack[stackPos.get()].set(curBuf);
+                            f.functions.pushSubtree64.call(batchPos);
+                            return [];
+                          });
+                          const tailStart = u32.add(lead, u32.shl(subtrees, 6));
+                          const tailCnt = u32.sub(blockChunks, tailStart);
+                          f.doN([], tailCnt, (j) => {
+                            const i = u32.add(tailStart, j);
+                            const curBuf = readMSG(f, stackBuffer[i]);
+                            stack[stackPos.get()].set(curBuf);
+                            const isLast2 = u32.and(isLast, u32.eq(i, lastChunkPos));
+                            f.functions.compressParentsFull.call(batchPos, isLast2);
+                            return [];
+                          });
+                        },
+                        () => {
+                          f.doN([], blockChunks, (i) => {
+                            const curBuf = readMSG(f, stackBuffer[i]);
+                            stack[stackPos.get()].set(curBuf);
+                            const isLast2 = u32.and(isLast, u32.eq(i, lastChunkPos));
+                            f.functions.compressParentsFull.call(batchPos, isLast2);
+                            return [];
+                          });
+                        }
+                      );
+                    } else {
+                      f.doN([], blockChunks, (i) => {
+                        const curBuf = readMSG(f, stackBuffer[i]);
+                        stack[stackPos.get()].set(curBuf);
+                        const isLast2 = u32.and(isLast, u32.eq(i, lastChunkPos));
+                        f.functions.compressParentsFull.call(batchPos, isLast2);
+                        return [];
+                      });
+                    }
                     return [blocksProcessed];
                   }
                 );
