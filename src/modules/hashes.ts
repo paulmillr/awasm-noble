@@ -30,13 +30,15 @@ const _8n = /* @__PURE__ */ BigInt(8);
 // Lower per-thread threshold for hash processBlocks: gated adaptive spin keeps <=W/2 dispatch ~1us.
 const HASH_PER_THREAD = 128;
 
-// Generic Chi and Maj functions (3-op Chi and 4-op Maj avoid extra NOT/AND ops on scalar WASM).
+// Generic Chi and Maj functions: use 1-op v128.bitselect (ARM64 NEON bsl) on SIMD
+// and 3-op Chi / 4-op Maj on scalar WASM.
 function Chi<V extends Val<UnsignedType, G>, G = unknown>(
   T: GetOps<UnsignedType, G>,
   a: V,
   b: V,
   c: V
 ): V {
+  if (T.name.includes('x')) return (T as any).select(a, b, c) as V;
   return T.xor(c, T.and(a, T.xor(b, c))) as V;
 }
 function Maj<V extends Val<UnsignedType, G>, G = unknown>(
@@ -45,6 +47,7 @@ function Maj<V extends Val<UnsignedType, G>, G = unknown>(
   b: V,
   c: V
 ): V {
+  if (T.name.includes('x')) return (T as any).select(T.xor(a, b), c, a) as V;
   return T.or(T.and(a, b), T.and(c, T.or(a, b))) as V;
 }
 
@@ -831,12 +834,7 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
     )
     .batchFn(
       'processBlocks',
-      {
-        lanes: getLanes(type),
-        perThread: HASH_PER_THREAD,
-        simdPrefer: type !== 'u64',
-        split: true,
-      },
+      { lanes: getLanes(type), perThread: HASH_PER_THREAD, split: true },
       ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks, bufOff) => {
         const blocks = perBatch;
