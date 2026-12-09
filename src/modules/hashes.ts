@@ -831,7 +831,12 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: HASH_PER_THREAD, split: true },
+      {
+        lanes: getLanes(type),
+        perThread: HASH_PER_THREAD,
+        simdPrefer: type !== 'u64',
+        split: true,
+      },
       ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks, bufOff) => {
         const blocks = perBatch;
@@ -1531,7 +1536,12 @@ export function genBlake1<T extends UnsignedType>(
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: HASH_PER_THREAD, split: true },
+      {
+        lanes: getLanes(type),
+        perThread: HASH_PER_THREAD,
+        simdPrefer: type !== 'u64',
+        split: true,
+      },
       ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, maxBlocks, blockLen, isLast, left, padBlocks, bufOff) => {
         const blocks = perBatch;
