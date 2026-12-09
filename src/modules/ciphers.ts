@@ -1567,29 +1567,66 @@ const aesCtrBatchFn = <
             const mKeys = Array.from({ length: 32 }, (_, i) =>
               expKey[u32.add(o, u32.const(i))].get()
             );
-            const finishBulk = (s: Val<'u32'>[], pos: Val<'u32'>) => {
-              let cur = f.ifElse(gt10, s, (...st) => {
-                const r3 = encRoundConst(st, 12);
-                const r4 = encRoundConst(r3, 16);
-                return f.ifElse(gt12, r4, (...st2) => {
-                  const r5 = encRoundConst(st2, 20);
-                  return encRoundConst(r5, 24);
-                });
-              });
-              for (let off = 0; off < 28; off += 4)
-                cur = encRoundVec(cur, mKeys.slice(off, off + 4));
+            const finishXor = (cur: Val<'u32'>[], pos: Val<'u32'>, finalKeys: Val<'u32'>[]) => {
               const b = buffer[pos];
               const bv = b.get();
               b.set(
                 LANES.map((lane) => {
                   const ord = AES_ORDERS_ENC[lane]!;
                   const ks = u32.xor(
-                    mKeys[28 + lane]!,
+                    finalKeys[lane]!,
                     applySbox(u32, enc.sbox, cur[ord[0]]!, cur[ord[1]]!, cur[ord[2]]!, cur[ord[3]]!)
                   );
                   return u32.xor(bv[lane]!, ks);
                 })
               );
+            };
+            // 2-block interleaved unrolled core: saturates load ports (ARM64 3-load / x86)
+            // and halves round-key pressure while hiding L1D T-table load latency.
+            const finishBulk2 = (
+              sA: Val<'u32'>[],
+              sB: Val<'u32'>[],
+              posA: Val<'u32'>,
+              posB: Val<'u32'>
+            ) => {
+              const cur8 = f.ifElse(gt10, [...sA, ...sB], (...st) => {
+                const a3 = encRoundConst(st.slice(0, 4), 12);
+                const b3 = encRoundConst(st.slice(4, 8), 12);
+                const a4 = encRoundConst(a3, 16);
+                const b4 = encRoundConst(b3, 16);
+                return f.ifElse(gt12, [...a4, ...b4], (...st2) => {
+                  const a5 = encRoundConst(st2.slice(0, 4), 20);
+                  const b5 = encRoundConst(st2.slice(4, 8), 20);
+                  return [...encRoundConst(a5, 24), ...encRoundConst(b5, 24)];
+                });
+              });
+              let curA = cur8.slice(0, 4);
+              let curB = cur8.slice(4, 8);
+              for (let off = 0; off < 28; off += 4) {
+                const ks = mKeys.slice(off, off + 4);
+                curA = encRoundVec(curA, ks);
+                curB = encRoundVec(curB, ks);
+              }
+              const fk = mKeys.slice(28, 32);
+              finishXor(curA, posA, fk);
+              finishXor(curB, posB, fk);
+            };
+            const finishTail = (s: Val<'u32'>[], pos: Val<'u32'>) => {
+              const mainLeft = u32.sub(roundsVal, u32.const(3));
+              const cur = f.doN1([s[0]!, s[1]!, s[2]!, s[3]!], mainLeft, (ri, a0, a1, a2, a3) => {
+                const base = u32.shl(u32.add(ri, u32.const(3)), 2);
+                const a = [a0, a1, a2, a3];
+                return LANES.map((lane) => {
+                  const ord = AES_ORDERS_ENC[lane]!;
+                  return u32.xor(
+                    expKey[u32.add(base, u32.const(lane))].get(),
+                    roundFn(a[ord[0]]!, a[ord[1]]!, a[ord[2]]!, a[ord[3]]!)
+                  );
+                }) as unknown as [Val<'u32'>, Val<'u32'>, Val<'u32'>, Val<'u32'>];
+              });
+              const fBase = u32.shl(roundsVal, 2);
+              const fk = LANES.map((lane) => expKey[u32.add(fBase, u32.const(lane))].get());
+              finishXor(cur, pos, fk);
             };
             const kb = isLE ? u32.and(k0, u32.const(0xff)) : u32.shr(k3, 24);
             f.forLoop(
@@ -1643,22 +1680,31 @@ const aesCtrBatchFn = <
                   enc.T3[u32.shr(t2i, 24)].get(),
                   k11
                 );
-                const chunkBase = u32.add(bufBase, done);
-                f.doN1([lo0], chunk, (j, curLo) => {
+                const r2State = (curLo: Val<'u32'>): Val<'u32'>[] => {
                   const idx = u32.xor(curLo, kb);
                   const rt0 = u32.xor(r1_t0_base, isLE ? enc.T0[idx].get() : enc.T3[idx].get());
-                  const s0 = u32.xor(u0_base, enc.T0[u32.and(rt0, u32.const(0xff))].get());
-                  const s1 = u32.xor(u1_base, enc.T3[u32.shr(rt0, 24)].get());
-                  const s2 = u32.xor(
-                    u2_base,
-                    enc.T2[u32.and(u32.shr(rt0, 16), u32.const(0xff))].get()
+                  return [
+                    u32.xor(u0_base, enc.T0[u32.and(rt0, u32.const(0xff))].get()),
+                    u32.xor(u1_base, enc.T3[u32.shr(rt0, 24)].get()),
+                    u32.xor(u2_base, enc.T2[u32.and(u32.shr(rt0, 16), u32.const(0xff))].get()),
+                    u32.xor(u3_base, enc.T1[u32.and(u32.shr(rt0, 8), u32.const(0xff))].get()),
+                  ];
+                };
+                const chunkBase = u32.add(bufBase, done);
+                const pairs = u32.shr(chunk, 1);
+                const [tailLo] = f.doN([lo0], pairs, (pi, curLo) => {
+                  const j = u32.shl(pi, 1);
+                  const posA = u32.add(chunkBase, j);
+                  finishBulk2(
+                    r2State(curLo),
+                    r2State(u32.add(curLo, u32.const(1))),
+                    posA,
+                    u32.add(posA, u32.const(1))
                   );
-                  const s3 = u32.xor(
-                    u3_base,
-                    enc.T1[u32.and(u32.shr(rt0, 8), u32.const(0xff))].get()
-                  );
-                  finishBulk([s0, s1, s2, s3], u32.add(chunkBase, j));
-                  return [u32.add(curLo, u32.const(1))];
+                  return [u32.add(curLo, u32.const(2))];
+                });
+                f.ifElse(u32.ne(u32.and(chunk, u32.const(1)), u32.const(0)), [], () => {
+                  finishTail(r2State(tailLo), u32.add(chunkBase, u32.shl(pairs, 1)));
                 });
                 const nextCtr = advanceCtr([c0, c1, c2, c3], chunk);
                 return [u32.add(done, chunk), nextCtr[0]!, nextCtr[1]!, nextCtr[2]!, nextCtr[3]!];

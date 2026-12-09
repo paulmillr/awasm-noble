@@ -7,11 +7,10 @@
 import type { GetOps, Scope, Val } from '@awasm/compiler/module.js';
 import { type TypeName } from '@awasm/compiler/types.js';
 
-export function getLanes(_type: TypeName) {
-  // Even for u64 it is better to use virtual u64x4 than real u64x2.
-  // Lane count is scheduling-only.
-  // Batch functions still address logical messages by batch position.
-  return 4;
+export function getLanes(type: TypeName) {
+  // Match native 128-bit SIMD width: u64x2 (2 lanes) avoids virtual u64x4 register
+  // spilling on 16-XMM x86 and 32-NEON ARM64 while keeping full u32x4 (4 lanes).
+  return type === 'u64' ? 2 : 4;
 }
 
 // Keep helper scope types limited to the operations they use. Comparing full Scope/MemorySurface
