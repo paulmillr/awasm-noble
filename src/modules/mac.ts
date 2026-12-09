@@ -430,13 +430,13 @@ export const ghashParallelOps =
       .batchFn(
         '_ghashChunks',
         { lanes: 1, perThread: GHASH_PAR_CHUNK, export: false },
-        [],
-        (f, _lanes, chunkIdx, _perBatch) => {
+        ['u32'],
+        (f, _lanes, chunkIdx, _perBatch, bufOff) => {
           if (!f.flags.threads) return;
           const { u32, u32x4 } = f.types;
           const z = u32.const(0);
           const [r0, r1, r2, r3] = (f.functions as any)._ghashM8.call(
-            u32.shl(chunkIdx, 12),
+            u32.add(bufOff, u32.shl(chunkIdx, 12)),
             u32.const(GHASH_PAR_CHUNK),
             z,
             z,
@@ -448,9 +448,9 @@ export const ghashParallelOps =
       )
       .fn(
         '_ghashBlocks',
-        ['u32'],
+        ['u32', 'u32'],
         'void',
-        (f, blocks) => {
+        (f, bufOff, blocks) => {
           const { u32, u32x4 } = f.types;
           const table = f.memory.ghashTable.data.reshape(GHASH_QM8_ENTRIES);
           const buffer = f.memory.buffer.as('u32x4').reshape(bufBlocks);
@@ -472,6 +472,10 @@ export const ghashParallelOps =
             );
             return mkVec32x4(u32x4, r0, r1, r2, r3);
           };
+          const toBE = (raw: Val<'u32x4'>) =>
+            mode === 'polyval'
+              ? u32x4.shuffleLanes(raw, raw, [3, 2, 1, 0])
+              : u32x4.swapEndianness(raw);
           const numChunks = u32.shr(blocks, 12);
           f.ifElse(
             u32.ge(numChunks, u32.const(2)),
@@ -484,17 +488,14 @@ export const ghashParallelOps =
               (f.functions as any)._ghashChunks.call(
                 u32.const(0),
                 numChunks,
-                u32.const(GHASH_PAR_CHUNK)
+                u32.const(GHASH_PAR_CHUNK),
+                bufOff
               );
               // Compute H^(4096) via 12 GF(2^128) squarings.
               const hInit = ghashLoadKeyBE(u32, hMem, mode);
               const [hp0, hp1, hp2, hp3] = f.doN(hInit, 12, (_i, c0, c1, c2, c3) =>
                 (f.functions as any)._gf128Mul.call(c0, c1, c2, c3, c0, c1, c2, c3)
               );
-              const toBE = (raw: Val<'u32x4'>) =>
-                mode === 'polyval'
-                  ? u32x4.shuffleLanes(raw, raw, [3, 2, 1, 0])
-                  : u32x4.swapEndianness(raw);
               const y0v = yMem.get();
               const [fy0, fy1, fy2, fy3] = f.doN(
                 [
@@ -531,7 +532,9 @@ export const ghashParallelOps =
                 u32.ne(tail, u32.const(0)),
                 [],
                 () => {
-                  yMem.set(toBE(callM8(parBlocks, tail, ghashOutVec(f, yVec, mode))));
+                  yMem.set(
+                    toBE(callM8(u32.add(bufOff, parBlocks), tail, ghashOutVec(f, yVec, mode)))
+                  );
                 },
                 () => {
                   yMem.set(yVec);
@@ -539,17 +542,32 @@ export const ghashParallelOps =
               );
             },
             () => {
-              ghashBlocks2Tier(
-                f,
-                blocks,
-                buffer,
-                yMem,
-                hMem,
-                table,
-                modeMem,
-                mode,
-                false,
-                (b, y0) => callM8(u32.const(0), b, y0)
+              f.ifElse(
+                u32.ne(bufOff, u32.const(0)),
+                [],
+                () => {
+                  f.ifElse(u32.ne(blocks, u32.const(0)), [], () => {
+                    f.ifElse(u32.lt(modeMem.get(), u32.const(2)), [], () => {
+                      ghashFillTables(f, hMem, table, mode, 16, 8, true);
+                      modeMem.set(u32.const(2));
+                    });
+                    yMem.set(toBE(callM8(bufOff, blocks, ghashOutVec(f, yMem.get(), mode))));
+                  });
+                },
+                () => {
+                  ghashBlocks2Tier(
+                    f,
+                    blocks,
+                    buffer,
+                    yMem,
+                    hMem,
+                    table,
+                    modeMem,
+                    mode,
+                    false,
+                    (b, y0) => callM8(u32.const(0), b, y0)
+                  );
+                }
               );
             }
           );
@@ -638,8 +656,8 @@ const ghashMod = (name: string, mode: 'ghash' | 'polyval') =>
     .batchFn(
       'processBlocks',
       { lanes: 1, perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, _l, p, b, m, _bl, _il, _lf, pad) => {
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, _l, p, b, m, _bl, _il, _lf, pad, _bufOff) => {
         f.functions._ghashOne.call(p, b, m, pad);
       }
     )
@@ -1465,8 +1483,8 @@ export const genPoly1305 = (type: TypeName, _opts: {}) =>
     .batchFn(
       'processBlocks',
       { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, l, p, b, max, len, last, left, pad) => {
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, l, p, b, max, len, last, left, pad, _bufOff) => {
         const { u32 } = f.types;
         const run = u32.sub(b, pad);
         f.doN([], u32.const(l), (i) => {

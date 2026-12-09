@@ -93,6 +93,23 @@ type CipherMod = {
   reset(maxWritten: number): void;
   encryptBlocks(blocks: number, isLast: number, left: number, round?: number): void;
   decryptBlocks(blocks: number, isLast: number, left: number, round?: number): void;
+  encryptBlocksStart?(bufOff: number, blocks: number): number;
+  encryptBlocksJoin?(
+    mask: number,
+    bufOff: number,
+    blocks: number,
+    isLast: number,
+    left: number
+  ): void;
+  decryptBlocksStart?(bufOff: number, blocks: number): number;
+  decryptBlocksJoin?(
+    mask: number,
+    bufOff: number,
+    blocks: number,
+    isLast: number,
+    left: number
+  ): void;
+  _worker_join?(mask: number): void;
   aadBlocks?(blocks: number, isLast: number, left: number): void;
   macBlocks?(blocks: number, isLast: number, left: number): void;
   tagInit?(): void;
@@ -696,6 +713,82 @@ export const mkCipher = <Mod extends CipherMod>(
         return 0;
       };
       try {
+        const startBlocks = dir === 'encrypt' ? m.encryptBlocksStart : m.decryptBlocksStart;
+        const joinBlocks = dir === 'encrypt' ? m.encryptBlocksJoin : m.decryptBlocksJoin;
+        const halfBlocks =
+          Math.min(maxBlocks >> 1, Math.floor((2.5 * 1024 * 1024) / blockLen)) & ~3;
+        const halfBytes = halfBlocks * blockLen;
+        if (
+          typeof m._worker_join === 'function' &&
+          startBlocks &&
+          joinBlocks &&
+          !dataOffset &&
+          halfBlocks >= 64 &&
+          msg.length > halfBytes
+        ) {
+          // Leave the final chunk for the standard offset-0 loop whenever PKCS#7 padding runs,
+          // keeping every pipelined chunk aligned to whole cipher blocks.
+          const needPadFinal = !!(padding && !disablePadding);
+          const pipeLimit = needPadFinal
+            ? Math.floor((msg.length - halfBytes) / blockLen) * blockLen
+            : msg.length;
+          let hasPending = false;
+          let pendingMask = 0;
+          let pendingBlocks = 0;
+          let pendingBufOff = 0;
+          let pendingBytes = 0;
+          let pendingIsLast = 0;
+          let pendingLeft = 0;
+          let curHalf = 0;
+          try {
+            while (pos < pipeLimit) {
+              const remaining = pipeLimit - pos;
+              const take = remaining < halfBytes ? remaining : halfBytes;
+              const isLast = !needPadFinal && pos + take === msg.length ? 1 : 0;
+              const blocks = Math.ceil(take / blockLen);
+              const left = blocks * blockLen - take;
+              const bufBlockOff = curHalf * halfBlocks;
+              const bufByteOff = bufBlockOff * blockLen;
+              copyFast(BUFFER, bufByteOff, msg, pos, take);
+              let prevBytes = 0;
+              let prevByteOff = 0;
+              if (hasPending) {
+                joinBlocks(pendingMask, pendingBufOff, pendingBlocks, pendingIsLast, pendingLeft);
+                hasPending = false;
+                pendingMask = 0;
+                prevBytes = pendingBytes;
+                prevByteOff = pendingBufOff * blockLen;
+              }
+              pendingMask = startBlocks(bufBlockOff, blocks);
+              hasPending = true;
+              pendingBlocks = blocks;
+              pendingBufOff = bufBlockOff;
+              pendingBytes = take;
+              pendingIsLast = isLast;
+              pendingLeft = left;
+              maxWritten = Math.max(maxWritten, bufByteOff + blocks * blockLen);
+              if (prevBytes) {
+                copyFast(out, tagPrefix + outPos, BUFFER, prevByteOff, prevBytes);
+                outTouched = Math.max(outTouched, tagPrefix + outPos + prevBytes);
+                outPos += prevBytes;
+              }
+              pos += take;
+              curHalf ^= 1;
+              processed = true;
+            }
+            if (hasPending) {
+              joinBlocks(pendingMask, pendingBufOff, pendingBlocks, pendingIsLast, pendingLeft);
+              hasPending = false;
+              pendingMask = 0;
+              copyFast(out, tagPrefix + outPos, BUFFER, pendingBufOff * blockLen, pendingBytes);
+              outTouched = Math.max(outTouched, tagPrefix + outPos + pendingBytes);
+              outPos += pendingBytes;
+              if (pendingIsLast) lastBytes = pendingBytes;
+            }
+          } finally {
+            if (hasPending && pendingMask) m._worker_join(pendingMask);
+          }
+        }
         while (pos < msg.length) {
           const remaining = msg.length - pos;
           const off = nextOffset();
