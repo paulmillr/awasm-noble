@@ -68,8 +68,21 @@ export type HashMod = {
     blockLen: number,
     isLast: number,
     left: number,
-    padBlocks: number
+    padBlocks: number,
+    bufOff?: number
   ): void;
+  processBlocks_start?(
+    batchPos: number,
+    batchCnt: number,
+    blocks: number,
+    maxBlocks: number,
+    blockLen: number,
+    isLast: number,
+    left: number,
+    padBlocks: number,
+    bufOff: number
+  ): number;
+  _worker_join?(mask: number): void;
   // NOTE: outBlockLen is not neccesarily same as blockLen!
   // - writes to buffer
   // - if not isLast we can expect user to ask for more blocks later.
@@ -337,7 +350,8 @@ export function mkHash<Mod extends HashMod, Opts>(
     if (inited) throw new Error('second lazyInit call');
     const mod = modFn();
     inited = true;
-    const { processBlocks, processOutBlocks, padding, reset } = mod;
+    const { processBlocks, processBlocks_start, _worker_join, processOutBlocks, padding, reset } =
+      mod;
     const BUFFER: Uint8Array = mod.segments.buffer;
     const BUF32 = new Int32Array(BUFFER.buffer, BUFFER.byteOffset, BUFFER.byteLength >>> 2);
     const digest = BUFFER.subarray(0, outputLen);
@@ -424,10 +438,10 @@ export function mkHash<Mod extends HashMod, Opts>(
       if (blocks > 0) {
         if (msg.length === 0) {
           const padBlocks = padding(0, blocks * blockLen, maxBlocks, 0, blockLen, suffix);
-          processBlocks(0, 1, blocks + padBlocks, maxBlocks, blockLen, 1, 0, padBlocks);
+          processBlocks(0, 1, blocks + padBlocks, maxBlocks, blockLen, 1, 0, padBlocks, 0);
           return;
         }
-        processBlocks(0, 1, blocks, maxBlocks, blockLen, 0, 0, 0);
+        processBlocks(0, 1, blocks, maxBlocks, blockLen, 0, 0, 0, 0);
       }
       let pos = 0;
       do {
@@ -445,7 +459,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix);
           blocks += padBlocks;
         }
-        processBlocks(0, 1, blocks, maxBlocks, blockLen, isLast ? 1 : 0, left, padBlocks);
+        processBlocks(0, 1, blocks, maxBlocks, blockLen, isLast ? 1 : 0, left, padBlocks, 0);
         pos += take;
       } while (pos < msg.length); // no extra final take=0 pass
     }
@@ -461,10 +475,10 @@ export function mkHash<Mod extends HashMod, Opts>(
       if (blocks > 0) {
         if (totalLen === 0) {
           const padBlocks = padding(0, blocks * blockLen, maxBlocks, 0, blockLen, suffix);
-          processBlocks(0, 1, blocks + padBlocks, maxBlocks, blockLen, 1, 0, padBlocks);
+          processBlocks(0, 1, blocks + padBlocks, maxBlocks, blockLen, 1, 0, padBlocks, 0);
           return;
         }
-        processBlocks(0, 1, blocks, maxBlocks, blockLen, 0, 0, 0);
+        processBlocks(0, 1, blocks, maxBlocks, blockLen, 0, 0, 0, 0);
       }
       let pos = 0; // global position in virtual concatenation
       let idx = 0; // which part
@@ -499,7 +513,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix) | 0;
           blocks = (blocks + padBlocks) | 0;
         }
-        processBlocks(0, 1, blocks, maxBlocks, blockLen, isLast ? 1 : 0, left, padBlocks);
+        processBlocks(0, 1, blocks, maxBlocks, blockLen, isLast ? 1 : 0, left, padBlocks, 0);
         pos += take;
       } while (pos < totalLen);
       return;
@@ -538,10 +552,81 @@ export function mkHash<Mod extends HashMod, Opts>(
             const pb2 = padding(j, blocks * blockLen, maxBlocks, 0, blockLen, suffix);
             if (pb2 !== padBlocks) throw new Error('different padding across batch');
           }
-          processBlocks(0, chunkLen, blocks + padBlocks, maxBlocks, blockLen, 1, 0, padBlocks);
+          processBlocks(0, chunkLen, blocks + padBlocks, maxBlocks, blockLen, 1, 0, padBlocks, 0);
           return;
         }
-        processBlocks(0, chunkLen, blocks, maxBlocks, blockLen, 0, 0, 0);
+        processBlocks(0, chunkLen, blocks, maxBlocks, blockLen, 0, 0, 0, 0);
+      }
+      const halfMax = maxBlocks >> 1;
+      const halfChunks = halfMax - 2;
+      const halfBytes = halfChunks * blockLen;
+      if (
+        processBlocks_start &&
+        _worker_join &&
+        chunkLen > 1 &&
+        halfChunks >= 1 &&
+        totalLen > halfBytes
+      ) {
+        let pos = 0;
+        let inFlight = 0;
+        let curHalf = 0;
+        try {
+          while (pos < totalLen) {
+            const rem = totalLen - pos;
+            if (rem > halfBytes) {
+              const bufBlockOff = curHalf * halfMax;
+              const bufByteOff = bufBlockOff * blockLen;
+              for (let i = 0; i < chunkLen; i++) {
+                copyLane(i * maxBlocks * blockLen + bufByteOff, msg[chunkPos + i], pos, halfBytes);
+              }
+              if (inFlight) {
+                _worker_join(inFlight);
+                inFlight = 0;
+              }
+              inFlight = processBlocks_start(
+                0,
+                chunkLen,
+                halfChunks,
+                maxBlocks,
+                blockLen,
+                0,
+                0,
+                0,
+                bufBlockOff
+              );
+              pos += halfBytes;
+              curHalf ^= 1;
+            } else {
+              // Final chunk uses Half 0 (bufOff=0) for padding(); join first if workers hold Half 0.
+              if (curHalf === 1 && inFlight) {
+                _worker_join(inFlight);
+                inFlight = 0;
+              }
+              const take = rem;
+              for (let i = 0; i < chunkLen; i++) {
+                copyLane(i * maxBlocks * blockLen, msg[chunkPos + i], pos, take);
+              }
+              // Join before padding() because padding reads per-lane byte counters updated by workers.
+              if (inFlight) {
+                _worker_join(inFlight);
+                inFlight = 0;
+              }
+              let blocks = Math.ceil(take / blockLen);
+              const left = blocks * blockLen - take;
+              const padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix);
+              for (let j = 1; j < chunkLen; j++) {
+                const pb2 = padding(j, take, maxBlocks, left, blockLen, suffix);
+                if (pb2 !== padBlocks) throw new Error('parallel batch: different padding');
+              }
+              blocks += padBlocks;
+              processBlocks(0, chunkLen, blocks, maxBlocks, blockLen, 1, left, padBlocks, 0);
+              pos += take;
+            }
+          }
+        } finally {
+          if (inFlight) _worker_join(inFlight);
+        }
+        return;
       }
       let pos = 0;
       do {
@@ -564,7 +649,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           }
           blocks += padBlocks;
         }
-        processBlocks(0, chunkLen, blocks, maxBlocks, blockLen, isLast ? 1 : 0, left, padBlocks);
+        processBlocks(0, chunkLen, blocks, maxBlocks, blockLen, isLast ? 1 : 0, left, padBlocks, 0);
         pos += take;
       } while (pos < totalLen); // no extra final take=0 pass
       return;
@@ -715,12 +800,12 @@ export function mkHash<Mod extends HashMod, Opts>(
           copyFast(BUFFER, this.pos, msg, msgPos, msgFirstLen);
           this.pos = 0;
           msgPos += msgFirstLen;
-          processBlocks(0, 1, takeBlocks, maxBlocks, blockLen, 0, 0, 0);
+          processBlocks(0, 1, takeBlocks, maxBlocks, blockLen, 0, 0, 0, 0);
           blocks -= takeBlocks;
           for (; msgPos < msg.length && blocks; ) {
             const takeBlocks = Math.min(chunks, blocks);
             copyFast(BUFFER, 0, msg, msgPos, takeBlocks * blockLen);
-            processBlocks(0, 1, takeBlocks, maxBlocks, blockLen, 0, 0, 0);
+            processBlocks(0, 1, takeBlocks, maxBlocks, blockLen, 0, 0, 0, 0);
             blocks -= takeBlocks;
             msgPos += takeBlocks * blockLen;
           }
@@ -749,7 +834,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix); // suffix for sha3 and length for blake1, nothing for others
           blocks += padBlocks;
         }
-        processBlocks(0, 1, blocks, maxBlocks, blockLen, 1, left, padBlocks);
+        processBlocks(0, 1, blocks, maxBlocks, blockLen, 1, left, padBlocks, 0);
         this.pos = outBlockLen;
         return blocks * blockLen;
       }
@@ -862,7 +947,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         if (this.pos === blockLen) {
           this.restoreState();
           copyFast(BUFFER, 0, this.buf, 0, blockLen);
-          processBlocks(0, 1, 1, maxBlocks, blockLen, 0, 0, 0);
+          processBlocks(0, 1, 1, maxBlocks, blockLen, 0, 0, 0, 0);
           this.saveState();
           this.pos = 0;
           this.buf.fill(0);

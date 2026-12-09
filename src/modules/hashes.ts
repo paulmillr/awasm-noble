@@ -27,6 +27,8 @@ import { CHUNKS, getLanes, MIN_PER_THREAD, readMSG } from './utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
 const _8n = /* @__PURE__ */ BigInt(8);
+// Lower per-thread threshold for hash processBlocks: gated adaptive spin keeps <=W/2 dispatch ~1us.
+const HASH_PER_THREAD = 128;
 
 // Generic Chi and Maj functions (3-op Chi and 4-op Maj avoid extra NOT/AND ops on scalar WASM).
 function Chi<V extends Val<UnsignedType, G>, G = unknown>(
@@ -145,7 +147,8 @@ function digestFn() {
           blockLen,
           one,
           left,
-          pad
+          pad,
+          zero
         );
         f.ifElse(T.ne(outBlocks, zero), [], () => {
           f.functions.processOutBlocks.call(zero, one, outBlocks, maxOutBlocks, outBlockLen, one);
@@ -223,9 +226,9 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks) => {
+      { lanes: getLanes(type), perThread: HASH_PER_THREAD, split: true },
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks, bufOff) => {
         const blocks = perBatch;
         const { u32 } = f.types;
         const u64 = f.getType('u64', lanes);
@@ -233,7 +236,11 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
         const blockLen64 = u64.fromN('u32', blockLen);
         let cnt = counter.get();
         if (lanes === 1 && f.flags.native64bit) {
-          f.functions._sha1Block.call(batchPos, u32.mul(batchPos, maxBlocks), blocks);
+          f.functions._sha1Block.call(
+            batchPos,
+            u32.add(u32.mul(batchPos, maxBlocks), bufOff),
+            blocks
+          );
           counter.set(u64.add(cnt, u64.mul(u64.fromN('u32', blocks), blockLen64)));
           return;
         }
@@ -241,7 +248,7 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
         const T = f.getTypeGeneric<UnsignedType, T>(type, lanes);
         let S = state.get();
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
-          const W = readMSG(f, buffer[chunkPos]);
+          const W = readMSG(f, buffer[u32.add(bufOff, chunkPos)]);
           cnt = u64.add(cnt, blockLen64);
           if (lanes === 1) return [cnt, sha1Block(T as any, S as any, W as any) as any];
           // Compact 4-round rolled SIMD loop (20 iters = 80 rounds, zero K table needed).
@@ -445,9 +452,14 @@ export function genSha2<T extends UnsignedType>(
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD, simdPrefer: type !== 'u64' },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks) => {
+      {
+        lanes: getLanes(type),
+        perThread: HASH_PER_THREAD,
+        simdPrefer: type !== 'u64',
+        split: true,
+      },
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks, bufOff) => {
         const blocks = perBatch;
         const { u32 } = f.types;
         const { state, counter } = f.memory.state.lanes(lanes)[batchPos];
@@ -456,7 +468,11 @@ export function genSha2<T extends UnsignedType>(
         let cnt = counter.get();
         // On WASM scalar path, process the full block run in one _sha2Block call (state stays in registers).
         if (lanes === 1 && f.flags.native64bit) {
-          f.functions._sha2Block.call(batchPos, u32.mul(batchPos, maxBlocks), blocks);
+          f.functions._sha2Block.call(
+            batchPos,
+            u32.add(u32.mul(batchPos, maxBlocks), bufOff),
+            blocks
+          );
           counter.set(u64T.add(cnt, u64T.mul(u64T.fromN('u32', blocks), blockLen64)));
           return;
         }
@@ -506,7 +522,7 @@ export function genSha2<T extends UnsignedType>(
           ];
         };
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
-          const W = readMSG(f, buffer[chunkPos]);
+          const W = readMSG(f, buffer[u32.add(bufOff, chunkPos)]);
           cnt = u64T.add(cnt, blockLen64);
           if (lanes === 1) {
             return [cnt, sha2Block(T as any, S as any, W as any, K as any, SH) as any];
@@ -815,9 +831,9 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks) => {
+      { lanes: getLanes(type), perThread: HASH_PER_THREAD, split: true },
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks, bufOff) => {
         const blocks = perBatch;
         const { u32 } = f.types;
         const T = f.getTypeGeneric<UnsignedType, T>(type, lanes);
@@ -825,15 +841,16 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
         const buffer = f.memory.buffer.reshape(batchPos, maxBlocks, items).lanes(lanes)[batchPos];
         const { state } = f.memory.state.lanes(lanes)[batchPos];
         f.doN1([], blocks, (chunkPos) => {
+          const bIdx = u32.add(bufOff, chunkPos);
           if (lanes === 1) {
             const S = keccakBlockLenCb(f, state.get(), blockLen, (S, i) => {
-              S[i] = T.xor(S[i], readMSG(f, buffer[chunkPos][i]));
+              S[i] = T.xor(S[i], readMSG(f, buffer[bIdx][i]));
             });
             state.set(S);
             f.functions._keccakF1.call(batchPos);
           } else {
             f.doN([], items, (i) => {
-              state[i].mut.xor(readMSG(f, buffer[chunkPos][i]));
+              state[i].mut.xor(readMSG(f, buffer[bIdx][i]));
               return [];
             });
             f.functions._keccakF4.call(batchPos);
@@ -1064,9 +1081,9 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD, simdPrefer: false },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks) => {
+      { lanes: getLanes(type), perThread: HASH_PER_THREAD, simdPrefer: false, split: true },
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks, bufOff) => {
         const blocks = perBatch;
         const { u32 } = f.types;
         const u64 = f.getType('u64', lanes);
@@ -1074,7 +1091,11 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
         const blockLen64 = u64.fromN('u32', blockLen);
         let cnt = counter.get();
         if (lanes === 1 && f.flags.native64bit) {
-          f.functions._ripemdBlock.call(batchPos, u32.mul(batchPos, maxBlocks), blocks);
+          f.functions._ripemdBlock.call(
+            batchPos,
+            u32.add(u32.mul(batchPos, maxBlocks), bufOff),
+            blocks
+          );
           counter.set(u64.add(cnt, u64.mul(u64.fromN('u32', blocks), blockLen64)));
           return;
         }
@@ -1083,13 +1104,14 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
         if (lanes > 1) f.functions._initRmdK.call();
         let S = state.get();
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
+          const bIdx = u32.add(bufOff, chunkPos);
           cnt = u64.add(cnt, blockLen64);
           if (lanes === 1) {
-            const W = readMSG(f, buffer[chunkPos]);
+            const W = readMSG(f, buffer[bIdx]);
             return [cnt, ripemdBlock(T as any, S as any, W as any) as any];
           }
           // Compact 1-round rolled SIMD loop (80 iters) using lazy constants table.
-          const msgBuf = buffer[chunkPos];
+          const msgBuf = buffer[bIdx];
           const prev = [...S];
           const rmdF = (g: Val<'u32'>, x: any, y: any, z: any) => {
             const f0 = T.xor(x, y, z);
@@ -1248,9 +1270,9 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks) => {
+      { lanes: getLanes(type), perThread: HASH_PER_THREAD, split: true },
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, _isLast, _left, _padBlocks, bufOff) => {
         const blocks = perBatch;
         const { u32 } = f.types;
         const u64 = f.getType('u64', lanes);
@@ -1258,7 +1280,11 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
         const blockLen64 = u64.fromN('u32', blockLen);
         let cnt = counter.get();
         if (lanes === 1 && f.flags.native64bit) {
-          f.functions._md5Block.call(batchPos, u32.mul(batchPos, maxBlocks), blocks);
+          f.functions._md5Block.call(
+            batchPos,
+            u32.add(u32.mul(batchPos, maxBlocks), bufOff),
+            blocks
+          );
           counter.set(u64.add(cnt, u64.mul(u64.fromN('u32', blocks), blockLen64)));
           return;
         }
@@ -1267,13 +1293,14 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
         if (lanes > 1) f.functions._initMd5K.call();
         let S = state.get();
         [cnt, S] = f.doN1([cnt, S], blocks, (chunkPos, cnt, S) => {
+          const bIdx = u32.add(bufOff, chunkPos);
           cnt = u64.add(cnt, blockLen64);
           if (lanes === 1) {
-            const W = readMSG(f, buffer[chunkPos]);
+            const W = readMSG(f, buffer[bIdx]);
             return [cnt, md5Block(T as any, S as any, W as any) as any];
           }
           // Compact 4-round rolled SIMD loop (4 groups x 4 iters = 64 rounds).
-          const msgBuf = buffer[chunkPos];
+          const msgBuf = buffer[bIdx];
           const prev = [...S];
           const md5Group = (
             curS: any[],
@@ -1504,9 +1531,9 @@ export function genBlake1<T extends UnsignedType>(
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, isLast, left, padBlocks) => {
+      { lanes: getLanes(type), perThread: HASH_PER_THREAD, split: true },
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, isLast, left, padBlocks, bufOff) => {
         const blocks = perBatch;
         const { u32 } = f.types;
         const u64 = f.getType('u64', lanes);
@@ -1542,8 +1569,9 @@ export function genBlake1<T extends UnsignedType>(
           }
           for (let i = 0; i < salt.length; i++) V[8 + i] = T.xor(V[8 + i], salt[i]);
           const prev = [...V];
+          const bIdx = u32.add(bufOff, chunkPos);
           if (f.flags.native64bit) {
-            const msgBuf = buffer[chunkPos];
+            const msgBuf = buffer[bIdx];
             const splatC = lanes > 1 ? (v: any) => (T as any).splat(v) : undefined;
             [V] = f.doN([V], rounds, (r, curV) => {
               const rMod = u32.select(u32.ge(r, u32.const(10)), u32.sub(r, u32.const(10)), r);
@@ -1568,7 +1596,7 @@ export function genBlake1<T extends UnsignedType>(
               return [];
             });
           } else {
-            const MSG = readMSG(f, buffer[chunkPos]);
+            const MSG = readMSG(f, buffer[bIdx]);
             const TBL = tbl.map((i) => T.const(i));
             V = blakeFn(T, rounds, shifts, constants.BSIGMA, V, MSG, TBL);
           }
@@ -1725,16 +1753,21 @@ export function genBlake2<T extends UnsignedType>(
     )
     .batchFn(
       'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD, simdPrefer: type !== 'u64' },
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, isLast, left, padBlocks) => {
+      {
+        lanes: getLanes(type),
+        perThread: HASH_PER_THREAD,
+        simdPrefer: type !== 'u64',
+        split: true,
+      },
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, isLast, left, padBlocks, bufOff) => {
         const N = perBatch;
         const { u32 } = f.types;
         // Share ONE scalar _blake2Scalar between processBlocks(1) and digestShort on WASM.
         if (lanes === 1 && f.flags.native64bit) {
           f.functions._blake2Scalar.call(
             batchPos,
-            u32.mul(batchPos, maxBlocks),
+            u32.add(u32.mul(batchPos, maxBlocks), bufOff),
             N,
             blockLen,
             isLast,
@@ -1763,8 +1796,9 @@ export function genBlake2<T extends UnsignedType>(
           const L = T.from(u64.name, cnt);
           for (let i = 0; i < L.length; i++) V[12 + i] = T.xor(V[12 + i], L[i]);
           V[14] = T.select(chunkIsLast, T.not(V[14]), V[14]);
+          const bIdx = u32.add(bufOff, chunkPos);
           if (lanes > 1) {
-            const msgBuf = buffer[chunkPos];
+            const msgBuf = buffer[bIdx];
             [V] = f.doN([V], rounds, (r, curV) => {
               const rMod = u32.select(u32.ge(r, u32.const(10)), u32.sub(r, u32.const(10)), r);
               return [
@@ -1785,7 +1819,7 @@ export function genBlake2<T extends UnsignedType>(
               return [];
             });
           } else {
-            V = blakeFn(T, rounds, shifts, S, V, readMSG(f, buffer[chunkPos]));
+            V = blakeFn(T, rounds, shifts, S, V, readMSG(f, buffer[bIdx]));
           }
           for (let i = 0; i < 8; i++) V[i] = T.xor(prev[i], V[i], V[8 + i]);
           return [cnt, V.slice(0, 8)];
@@ -2210,7 +2244,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
     // processes multiple hashes in parallel
     .batchFn(
       'proccessChunksParallel',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
+      { lanes: getLanes(type), perThread: MIN_PER_THREAD, split: true },
       ['u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, blockPos, maxBlocks, blockLen, isLast, left) => {
         // f.print(`process parallel lanes=${lanes} batchPos`, batchPos, 'perBatch', perBatch);
@@ -2658,9 +2692,9 @@ export function genBlake3(_type: TypeName, _opts = {}) {
     )
     .fn(
       'processBlocks',
-      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
       'void',
-      (f, pos, count, blocks, max, blockLen, last, left, pad) => {
+      (f, pos, count, blocks, max, blockLen, last, left, pad, _bufOff) => {
         const T = f.types.u32,
           one = T.const(1);
         const state = f.memory.state[pos],
@@ -2683,6 +2717,76 @@ export function genBlake3(_type: TypeName, _opts = {}) {
             f.functions.update.call(pos, count, blocks, max, blockLen, last, left, pad);
           }
         );
+      }
+    )
+    .fn(
+      'processBlocks_start',
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      'u32',
+      (f, pos, count, blocks, max, blockLen, last, left, pad, bufOff) => {
+        const { u32 } = f.types;
+        if (!f.flags.threads) {
+          f.functions.processBlocks.call(
+            pos,
+            count,
+            blocks,
+            max,
+            blockLen,
+            last,
+            left,
+            pad,
+            bufOff
+          );
+          return u32.const(0);
+        }
+        // Only offload multi-lane non-final parallel batches (avoiding tailSeq for count 2..3).
+        const canSplit = u32.and(
+          u32.ge(count, u32.const(4)),
+          u32.eqz(last),
+          u32.ne(blocks, u32.const(0))
+        );
+        const [mask] = f.ifElse(
+          canSplit,
+          [u32.const(0)],
+          (_m) => {
+            f.doN([], count, (i) => {
+              const state = f.memory.state[u32.add(pos, i)];
+              f.ifElse(u32.eq(state.flags.get(), u32.const(1)), [], () => {
+                state.flags.set(u32.const(0));
+                const iv = Array.from(IV, (v) => u32.const(v));
+                state.iv.set(iv);
+                state.state.set(iv);
+              });
+              return [];
+            });
+            const [m] = (f.functions as any).proccessChunksParallel_start.call(
+              pos,
+              count,
+              blocks,
+              bufOff,
+              max,
+              blockLen,
+              u32.const(0),
+              u32.const(0)
+            );
+            return [m];
+          },
+          (_m) => {
+            f.functions.processBlocks.call(
+              pos,
+              count,
+              blocks,
+              max,
+              blockLen,
+              last,
+              left,
+              pad,
+              bufOff
+            );
+            return [u32.const(0)];
+          }
+        );
+        return mask;
       }
     )
     .fn(
@@ -2748,7 +2852,8 @@ export function genBlake3(_type: TypeName, _opts = {}) {
           blockLen,
           one,
           left,
-          pad
+          pad,
+          zero
         );
         f.ifElse(T.ne(outBlocks, zero), [], () => {
           f.functions.processOutBlocks.call(zero, one, outBlocks, maxOutBlocks, outBlockLen, one);
