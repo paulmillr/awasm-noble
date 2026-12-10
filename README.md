@@ -653,54 +653,71 @@ Online benchmark (BLAKE3 checksum calculator) is available on [the demo website 
 ### wasm_threads
 
 ```
-# hashes, input: 32x1mb, +threads
-sha256 x 6,687 mb/sec
-sha512 x 6,272 mb/sec
-sha3_256 x 6,976 mb/sec
-sha3_512 x 4,224 mb/sec
-blake2b x 9,065 mb/sec
-blake2s x 9,610 mb/sec
-blake3 48x1mb x 11,058 mb/sec
-blake3 1x100mb x 6,564 mb/sec
-ripemd160 x 6,588 mb/sec
-md5 x 9,078 mb/sec
-sha1 x 11,413 mb/sec
-
-# ciphers, input: 1gb +threads
-chacha20poly1305 x 2,318 mb/sec
-chacha20 x 6,530 mb/sec
-aes-gcm-256 x 1,015 mb/sec
-aes-gcm-siv-256 x 927 mb/sec
-aes-ecb-256 x 2,185 mb/sec
-aes-cbc-256 x 268 mb/sec
-aes-ctr-256 x 2,105 mb/sec
+sha256 x 7.45 gib/sec
+sha512 x 8.44 gib/sec
+sha3_256 x 5.79 gib/sec
+sha3_512 x 3.34 gib/sec
+blake2b x 13 gib/sec
+blake2s x 8.79 gib/sec
+blake3 48x1mb x 12.2 gib/sec
+blake3 1x1gb x 10.8 gib/sec
+ripemd160 x 7.03 gib/sec
+md5 x 9.29 gib/sec
+sha1 x 8.98 gib/sec
+# ciphers, input: 10mb, +threads
+chacha20poly1305 x 4.83 gib/sec
+aes-gcm-256 x 2.27 gib/sec
+aes-gcm-siv-256 x 1.5 gib/sec
+chacha20 x 6.86 gib/sec
+aes-ecb-256 x 2.66 gib/sec
+aes-cbc-256 x 269 mib/sec
+aes-ctr-256 x 3.56 gib/sec
 ```
 
 ### wasm (no threads)
 
 ```
-sha256 x 553 mb/sec
-sha512 x 834 mb/sec
-sha3_256 x 899 mb/sec
-sha3_512 x 502 mb/sec
-blake2b x 1,342 mb/sec
-blake2s x 812 mb/sec
-blake3 x 1,940 mb/sec
-ripemd160 x 503 mb/sec
-md5 x 857 mb/sec
-sha1 x 1,294 mb/sec
-chacha20poly1305 x 1,196 mb/sec
-aes-gcm-256 x 234 mb/sec
-aes-gcm-siv-256 x 236 mb/sec
-chacha20 x 1,672 mb/sec
-aes-ecb-256 x 277 mb/sec
-aes-cbc-256 x 262 mb/sec
-aes-ctr-256 x 272 mb/sec
-# KDF
-pbkdf2(sha256, c: 2 ** 18) x 2 ops/sec @ 351ms/op
-pbkdf2(sha512, c: 2 ** 18) x 1 ops/sec @ 503ms/op
-scrypt(n: 2 ** 19, r: 8, p: 1) x 1 ops/sec @ 597ms/op
-argon2id(t: 1, m: 128MB, p: 1) x 14 ops/sec @ 69ms/op
+# Hashes 32b
+sha256 155 ns
+sha512 214 ns
+sha3_256 237 ns
+sha3_512 257 ns
+blake2b 167 ns
+blake2s 123 ns
+blake3 112 ns
+ripemd160 140 ns
+md5 112 ns
+sha1 98 ns
+
+# Hashes 1mb
+sha256 x 602 mib/sec
+sha512 x 896 mib/sec
+sha3_256 x 705 mib/sec
+sha3_512 x 369 mib/sec
+blake2b x 1.25 gib/sec
+blake2s x 879 mib/sec
+blake3 x 1.64 gib/sec
+ripemd160 x 611 mib/sec
+md5 x 766 mib/sec
+sha1 x 1.16 gib/sec
+
+# Ciphers 32b
+chacha20poly1305 575 ns
+aes-gcm-256 748 ns
+aes-gcm-siv-256 1235 ns
+chacha20 383 ns
+aes-ecb-256 448 ns
+aes-cbc-256 459 ns
+aes-ctr-256 406 ns
+
+# Ciphers 10mb
+chacha20poly1305 x 1.09 gib/sec
+aes-gcm-256 x 321 mib/sec
+aes-gcm-siv-256 x 304 mib/sec
+chacha20 x 1.4 gib/sec
+aes-ecb-256 x 270 mib/sec
+aes-cbc-256 x 255 mib/sec
+aes-ctr-256 x 421 mib/sec
 ```
 
 ## License
