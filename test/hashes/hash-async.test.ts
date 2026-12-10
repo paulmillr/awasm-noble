@@ -40,9 +40,21 @@ for (const name in PLATFORMS) {
               hash.chunks([input]),
               hash.parallel([input, input]),
               hash.create().update(input).digest(),
+              await hash.stream(new Blob([input]).stream()),
+              await hash.stream(new Blob([input]).stream(), {}),
               hash(input, { dkLen: 3 }),
             ],
-            [expected, expected, expected, expected, [expected, expected], expected, short]
+            [
+              expected,
+              expected,
+              expected,
+              expected,
+              [expected, expected],
+              expected,
+              expected,
+              expected,
+              short,
+            ]
           );
         } finally {
           if (previous) Object.defineProperty(Object.prototype, 'dkLen', previous);

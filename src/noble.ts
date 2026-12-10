@@ -49,6 +49,8 @@ import {
   type HashInstance,
   type HashState,
   type HashStream,
+  type HashStreamInput,
+  type HashStreamOpts,
   type OutputOpts,
   type HashBatchOpts,
 } from './hashes-abstract.ts';
@@ -98,6 +100,8 @@ import { abytes, copyBytes, isBytes, type Asyncify, type KDFInput } from './util
 export type {
   OutputOpts,
   HashBatchOpts,
+  HashStreamInput,
+  HashStreamOpts,
   HashState,
   HashStream,
   HashDef,

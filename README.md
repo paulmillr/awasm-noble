@@ -105,6 +105,7 @@ await blake3.async(msg);
 blake3.chunks([msg.slice(0, 32), msg.slice(32, 64)]);
 blake3.parallel([msg1, msg2]);
 blake3.create().update(msg1).update(msg2).digest();
+await blake3.stream(new Blob([msg]).stream());
 ```
 
 Ciphers have following interfaces:
@@ -324,6 +325,11 @@ sha256
   .digest();
 
 sha256.chunks([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])]);
+
+const controller = new AbortController();
+await sha256.stream(new Blob([new Uint8Array([1, 2, 3])]).stream(), {
+  signal: controller.signal,
+});
 ```
 
 For best performance: use chunks for <1kb messages. Use streaming for 1kb+ messages.

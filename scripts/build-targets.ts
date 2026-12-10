@@ -24,7 +24,7 @@ const LICENSE = fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8').
 const LICENSE_COMMENT = `/*!\n${LICENSE}\n*/\n`;
 const targetTypeImports = (ver: string) =>
   [
-    `import type { OutputOpts, HashBatchOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', Stub as HashStub' : ''} } from '../../hashes-abstract.ts';`,
+    `import type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', Stub as HashStub' : ''} } from '../../hashes-abstract.ts';`,
     `import type { Asyncify, KDFInput } from '../../utils.ts';`,
     `import type { BlakeOpts, Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
     `import type { Cipher, CipherDef, CipherFactory${ver === 'stub' ? ', CipherStub' : ''} } from '../../ciphers-abstract.ts';`,
@@ -32,7 +32,7 @@ const targetTypeImports = (ver: string) =>
   ].join('\n');
 const targetTypeExports = (ver: string) =>
   [
-    `export type { OutputOpts, HashBatchOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', HashStub' : ''} };`,
+    `export type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', HashStub' : ''} };`,
     `export type { Asyncify, KDFInput };`,
     `export type { BlakeOpts, Blake2Opts, Blake3Opts };`,
     `export type { Cipher, CipherDef, CipherFactory${ver === 'stub' ? ', CipherStub' : ''} };`,

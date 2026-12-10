@@ -15,6 +15,8 @@ import {
   type HashInstance,
   type HashState,
   type HashStream,
+  type HashStreamInput,
+  type HashStreamOpts,
   type OutputOpts,
   type HashBatchOpts,
 } from './hashes-abstract.ts';
@@ -43,6 +45,8 @@ import {
 export type {
   OutputOpts,
   HashBatchOpts,
+  HashStreamInput,
+  HashStreamOpts,
   HashState,
   HashStream,
   HashDef,
