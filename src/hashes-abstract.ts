@@ -150,6 +150,13 @@ export type OutputOpts = {
   /** Requested digest length in bytes. */
   dkLen?: number; // outLen, but compat with old API.
 };
+/** Input accepted by `hash.stream()`. */
+export type HashStreamInput = ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
+/** Options accepted by `hash.stream()`. */
+export type HashStreamOpts = OutputOpts & {
+  /** Optional signal used to cancel stream consumption and wipe internal hash state. */
+  signal?: AbortSignal;
+};
 /** Options accepted by multi-input hash APIs: `chunks` and `parallel`. */
 export type HashBatchOpts = OutputOpts & {
   /**
@@ -282,6 +289,13 @@ export type HashInstance<Opts> = Asyncify<
   parallel: Asyncify<
     (chunks: Uint8Array[], opts?: MergeOpts<Opts, HashParallelOpts>) => Uint8Array[]
   >;
+  /**
+   * Incrementally hash a Web `ReadableStream<Uint8Array>` or `AsyncIterable<Uint8Array>`.
+   * @param input - byte stream or async iterable of `Uint8Array` chunks.
+   * @param opts - optional hash, output, and cancellation ({@link HashStreamOpts}) options.
+   * @returns Promise resolving to the digest bytes.
+   */
+  stream: (input: HashStreamInput, opts?: MergeOpts<Opts, HashStreamOpts>) => Promise<Uint8Array>;
   // create() feeds initHash(), so dkLen must be valid before update().
   create: (opts?: CreateOpts<Opts>) => HashStream<Opts>;
   /** Wipe and invalidate an opaque state returned by `create().exportState()`. */
@@ -316,6 +330,197 @@ function isBranded(x: unknown): x is object {
   return typeof x === 'function' || (typeof x === 'object' && x !== null)
     ? brandSet.has(x as object)
     : false;
+}
+
+const abortReason = (signal: AbortSignal): unknown =>
+  signal.reason !== undefined
+    ? signal.reason
+    : typeof DOMException === 'function'
+      ? new DOMException('The operation was aborted.', 'AbortError')
+      : new Error('The operation was aborted.');
+
+const checkSignal = (signal: unknown): AbortSignal | undefined => {
+  if (signal === undefined) return undefined;
+  if (
+    typeof signal !== 'object' ||
+    signal === null ||
+    typeof (signal as AbortSignal).aborted !== 'boolean' ||
+    typeof (signal as AbortSignal).addEventListener !== 'function' ||
+    typeof (signal as AbortSignal).removeEventListener !== 'function'
+  ) {
+    throw new TypeError('"opts.signal" expected AbortSignal');
+  }
+  return signal as AbortSignal;
+};
+
+const checkStreamOutput = (opts: OutputOpts, outputLen: number, canXOF?: boolean): OutputOpts => {
+  const outOpts: OutputOpts = {};
+  const dkLen = Object.hasOwn(opts, 'dkLen') ? opts.dkLen : undefined;
+  const out = Object.hasOwn(opts, 'out') ? opts.out : undefined;
+  const outPos = Object.hasOwn(opts, 'outPos') ? opts.outPos : undefined;
+  if (dkLen !== undefined) {
+    anumber(dkLen, 'opts.dkLen');
+    if (!canXOF && dkLen > outputLen)
+      throw new RangeError(`"opts.dkLen" expected <= ${outputLen}, got ${dkLen}`);
+    outOpts.dkLen = dkLen;
+  }
+  if (outPos !== undefined) {
+    anumber(outPos, 'opts.outPos');
+    outOpts.outPos = outPos;
+  }
+  if (out !== undefined) {
+    abytes(out, undefined, 'output');
+    const len = dkLen === undefined ? outputLen : dkLen;
+    const pos = outPos === undefined ? 0 : outPos;
+    if (pos + len > out.length) throw new RangeError('out/outPos too small');
+    outOpts.out = out;
+  } else if (outPos !== undefined && outPos > 0) {
+    throw new RangeError('out/outPos too small');
+  }
+  return outOpts;
+};
+
+async function streamHash<Opts>(
+  create: (opts?: CreateOpts<Opts>) => HashStream<Opts>,
+  outputLen: number,
+  canXOF: boolean | undefined,
+  input: HashStreamInput,
+  opts?: MergeOpts<Opts, HashStreamOpts>
+): Promise<Uint8Array> {
+  if (typeof input !== 'object' || input === null)
+    throw new TypeError('expected ReadableStream or AsyncIterable');
+  const isReadable = typeof (input as ReadableStream<Uint8Array>).getReader === 'function';
+  const isAsyncIterable =
+    !isReadable && typeof (input as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === 'function';
+  if (!isReadable && !isAsyncIterable)
+    throw new TypeError('expected ReadableStream or AsyncIterable');
+
+  const raw =
+    opts === undefined || isBytes(opts)
+      ? ({} as HashStreamOpts)
+      : aobject<HashStreamOpts>(opts, 'opts');
+  const signal = checkSignal(Object.hasOwn(raw, 'signal') ? raw.signal : undefined);
+  const digestOpts = checkStreamOutput(raw, outputLen, canXOF);
+  if (signal?.aborted) throw abortReason(signal);
+
+  const h = create(opts as CreateOpts<Opts>);
+  let onAbort: (() => void) | undefined;
+  let abortPromise: Promise<never> | undefined;
+  if (signal) {
+    abortPromise = new Promise<never>((_, reject) => {
+      onAbort = () => reject(abortReason(signal));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    // Prevent unhandled rejection if abort fires after a stream error already won the race.
+    abortPromise.catch(() => {});
+  }
+
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let iterator: AsyncIterator<Uint8Array> | undefined;
+  let finished = false;
+  let sourceErrored = false;
+  let abortedDuringRead = false;
+  let cancelReason: unknown;
+
+  try {
+    if (isReadable) {
+      reader = (input as ReadableStream<Uint8Array>).getReader();
+      while (true) {
+        if (signal?.aborted) {
+          cancelReason = abortReason(signal);
+          throw cancelReason;
+        }
+        let res: ReadableStreamReadResult<Uint8Array>;
+        try {
+          const next = reader.read();
+          if (abortPromise) next.catch(() => {});
+          res = await (abortPromise ? Promise.race([next, abortPromise]) : next);
+        } catch (err) {
+          if (signal?.aborted) {
+            abortedDuringRead = true;
+            cancelReason = err;
+          } else {
+            sourceErrored = true;
+          }
+          throw err;
+        }
+        if (res.done) {
+          finished = true;
+          break;
+        }
+        if (signal?.aborted) {
+          cancelReason = abortReason(signal);
+          throw cancelReason;
+        }
+        h.update(res.value);
+      }
+    } else {
+      iterator = (input as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
+      while (true) {
+        if (signal?.aborted) {
+          cancelReason = abortReason(signal);
+          throw cancelReason;
+        }
+        let res: IteratorResult<Uint8Array>;
+        try {
+          const next = Promise.resolve(iterator.next());
+          if (abortPromise) next.catch(() => {});
+          res = await (abortPromise ? Promise.race([next, abortPromise]) : next);
+        } catch (err) {
+          if (signal?.aborted) {
+            abortedDuringRead = true;
+            cancelReason = err;
+          } else {
+            sourceErrored = true;
+          }
+          throw err;
+        }
+        if (res.done) {
+          finished = true;
+          break;
+        }
+        if (signal?.aborted) {
+          cancelReason = abortReason(signal);
+          throw cancelReason;
+        }
+        h.update(res.value);
+      }
+    }
+    if (signal?.aborted) {
+      cancelReason = abortReason(signal);
+      throw cancelReason;
+    }
+    return h.digest(digestOpts);
+  } catch (err) {
+    if (cancelReason === undefined) cancelReason = err;
+    throw err;
+  } finally {
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    // Wipe internal hash state synchronously before awaiting any async stream cleanup.
+    h.destroy();
+    if (reader) {
+      if (!finished && !sourceErrored) {
+        try {
+          await reader.cancel(cancelReason);
+        } catch {
+          // Preserve the original abort/validation error.
+        }
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore if already released/closed.
+      }
+    } else if (iterator && !finished && !sourceErrored && typeof iterator.return === 'function') {
+      try {
+        const ret = Promise.resolve(iterator.return());
+        if (abortedDuringRead) ret.catch(() => {});
+        else await ret;
+      } catch {
+        // Preserve the original abort/validation error.
+      }
+    }
+  }
 }
 
 // Universal generic wrapper
@@ -1228,6 +1433,8 @@ export function mkHash<Mod extends HashMod, Opts>(
       hashAsyncImpl(msg, opts as (MergeOpts<Opts, OutputOpts> & AsyncRunOpts) | undefined),
     chunks: chunksFn,
     parallel,
+    stream: (input: HashStreamInput, opts?: MergeOpts<Opts, HashStreamOpts>) =>
+      streamHash((o) => createImpl(o), outputLen, canXOF, input, opts),
     create: (opts = {} as CreateOpts<Opts>) => createImpl(opts),
     cleanState: (state: HashState) => cleanStateImpl(state),
     getPlatform: () => platform,
@@ -1568,6 +1775,10 @@ export function mkHashNoble<Opts>(
     }).async,
     chunks,
     parallel,
+    stream: async (input: HashStreamInput, opts?: MergeOpts<Opts, HashStreamOpts>) => {
+      if (!impl.create) throw new Error('streaming is not supported');
+      return streamHash(createSync, outputLen, canXOF, input, opts);
+    },
     create: (opts = {} as CreateOpts<Opts>) => createSync(opts),
     cleanState(state: HashState) {
       const stream = stateStream(state);
@@ -1693,6 +1904,9 @@ export function mkHashAsync<Opts>(
     async: hashAsync,
     chunks,
     parallel,
+    stream: async () => {
+      throw new Error('streaming is not supported');
+    },
     create: () => {
       throw new Error('streaming is not supported');
     },
@@ -1784,6 +1998,10 @@ export function mkHashStub<Mod extends HashMod, Opts>(
     },
     chunks,
     parallel,
+    stream: async (input: HashStreamInput, opts?: MergeOpts<Opts, HashStreamOpts>) => {
+      checkInner(inner);
+      return inner.stream(input, opts);
+    },
     create(opts = {} as CreateOpts<Opts>) {
       checkInner(inner);
       return inner.create(opts);
