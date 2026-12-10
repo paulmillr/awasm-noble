@@ -9,7 +9,7 @@ import { WP } from '../../src/workers.ts';
 
 const seqU8 = (n: number): Uint8Array => {
   const a = new Uint8Array(n);
-  for (let i = 0; i < n; ) a[i] = ++i & 255;
+  for (let i = 0; i < n;) a[i] = ++i & 255;
   return a;
 };
 

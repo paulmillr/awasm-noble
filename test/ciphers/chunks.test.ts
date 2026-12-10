@@ -450,7 +450,7 @@ const test = (name: string, platform: any) => {
               const outB: Uint8Array[] = [];
               let iA = 0;
               let iB = 0;
-              for (; iA < partsA.length || iB < partsB.length; ) {
+              for (; iA < partsA.length || iB < partsB.length;) {
                 if (iA < partsA.length) outA.push(sA.update(partsA[iA++]));
                 if (iB < partsB.length) outB.push(sB.update(partsB[iB++]));
               }
@@ -492,7 +492,7 @@ const test = (name: string, platform: any) => {
             const outDB: Uint8Array[] = [];
             let jA = 0;
             let jB = 0;
-            for (; jA < partsCtA.length || jB < partsCtB.length; ) {
+            for (; jA < partsCtA.length || jB < partsCtB.length;) {
               if (jA < partsCtA.length) outDA.push(dA.update(partsCtA[jA++]));
               if (jB < partsCtB.length) outDB.push(dB.update(partsCtB[jB++]));
             }
