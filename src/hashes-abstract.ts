@@ -358,8 +358,7 @@ export function mkHash<Mod extends HashMod, Opts>(
     const isWasm = platform === 'wasm' || platform === 'wasm_threads';
     const shortMaxLen = def.shortMaxLen || 0;
     const digestShort:
-      | ((len: number, blockLen: number, suffix: number, outWords64: number) => void)
-      | undefined =
+      ((len: number, blockLen: number, suffix: number, outWords64: number) => void) | undefined =
       isWasm && shortMaxLen && typeof (mod as any).digestShort === 'function'
         ? (mod as any).digestShort
         : undefined;
@@ -802,7 +801,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           msgPos += msgFirstLen;
           processBlocks(0, 1, takeBlocks, maxBlocks, blockLen, 0, 0, 0, 0);
           blocks -= takeBlocks;
-          for (; msgPos < msg.length && blocks; ) {
+          for (; msgPos < msg.length && blocks;) {
             const takeBlocks = Math.min(chunks, blocks);
             copyFast(BUFFER, 0, msg, msgPos, takeBlocks * blockLen);
             processBlocks(0, 1, takeBlocks, maxBlocks, blockLen, 0, 0, 0, 0);
@@ -870,7 +869,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         this.restoreState();
         const { out, outPos } = outChecked;
         let maxWritten = 0;
-        for (let pos = 0; pos < bytes; ) {
+        for (let pos = 0; pos < bytes;) {
           if (this.pos >= outBlockLen) {
             // get next squeeze block
             processOutBlocks(0, 1, 1, maxOutBlocks, outBlockLen, 0); // never 'last' in XOF

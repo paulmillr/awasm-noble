@@ -462,7 +462,7 @@ function mkArgon2(
             let cursor = 3;
             let flushStartRel = startPos;
             let addressReady = false;
-            for (let batchStart = startPos; batchStart < segmentLen; ) {
+            for (let batchStart = startPos; batchStart < segmentLen;) {
               let wasmStart = cursor + 1;
               let slots = MAX_BUFFER_SIZE - wasmStart;
               const minNeeded = dataIndependent ? 1 : 1;
@@ -871,7 +871,7 @@ export function mkScrypt(
           V.set(curB);
           i32.set(curB);
           // Phase 1: SMix Fill
-          for (let i = 0; i < N - 1; ) {
+          for (let i = 0; i < N - 1;) {
             const count = Math.min(MAX_BATCH, N - 1 - i);
             mod.blockMix(0, takeP, r * count, count, r, takeP, 0);
             copyFast32(V, (i + 1) * parBlockSize, o32, 0, count * parBlockSize);

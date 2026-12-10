@@ -1032,7 +1032,7 @@ export const mkCipher = <Mod extends CipherMod>(
             this.pos = 0;
           }
         }
-        for (; msgPos + blockLen <= data.length - holdLast; ) {
+        for (; msgPos + blockLen <= data.length - holdLast;) {
           const remaining = data.length - msgPos - holdLast;
           const off = nextOffset();
           const maxHere = off ? 1 : maxBlocks;

@@ -11,7 +11,7 @@ export const msg = new Uint8Array(64).fill(3);
 
 export function seqU8(n: number): Uint8Array {
   const a = new Uint8Array(n);
-  for (let i = 0; i < n; ) a[i] = ++i & 255; // 1..255,0,1.. (mod 256)
+  for (let i = 0; i < n;) a[i] = ++i & 255; // 1..255,0,1.. (mod 256)
   return a;
 }
 

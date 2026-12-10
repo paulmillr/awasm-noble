@@ -17,8 +17,8 @@
     "./webcrypto.js": "./src/webcrypto.ts"
   },
   "imports": {
-    "@noble/ciphers": "jsr:@noble/ciphers@2.4.0",
-    "@noble/hashes": "jsr:@noble/hashes@2.4.0"
+    "@noble/ciphers": "jsr:@noble/ciphers@2.5.0",
+    "@noble/hashes": "jsr:@noble/hashes@2.5.0"
   },
   "publish": {
     "include": ["src", "jsr.json", "LICENSE", "README.md"],
