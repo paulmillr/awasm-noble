@@ -82,7 +82,12 @@ describe('webcrypto ciphers', () => {
             const data = new Uint8Array(17).fill(4);
             const expected = {
               key: key.slice(),
-              params: { name: 'AES-GCM', iv: nonce.slice(), additionalData: aad.slice() },
+              params: {
+                name: 'AES-GCM',
+                iv: nonce.slice(),
+                additionalData: aad.slice(),
+                tagLength: 128,
+              },
               data: new Uint8Array(17).fill(5),
             };
             const copies: Uint8Array[] = [];

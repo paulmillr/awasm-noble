@@ -8,7 +8,7 @@ Auditable WASM implementation of cryptographic hashes & ciphers.
 - 🔻 Tree-shakeable: unused code is excluded from your builds
 - 🏎 Fast: [6-10 GB/s for BLAKE3](#speed), 6.4 GB/s for ChaCha20
 - 🔍 Reliable: tests from noble packages, zeroization tests
-- 4️⃣ Different backends: wasm (SIMD), threaded wasm (web workers), JS, runtime
+- 🧵 Different backends: wasm (SIMD), threaded wasm (web workers)
 - 🎫 Stubs: switch between backends based on app needs
 - 🔗 Synchronous by default, with optional async methods
 - 🦘 Includes SHA, RIPEMD, BLAKE, PBKDF, Scrypt, Argon2, Salsa, ChaCha, AES
@@ -58,8 +58,7 @@ blake3(new Uint8Array([0xca, 0xfe]));
 
 * [Usage](#usage)
   + [Interface](#interface)
-  + [Backends: wasm, wasm_threads, js, noble, webcrypto, runtime](#backends-wasm-wasm_threads-js-noble-webcrypto-runtime)
-  + [Noble platform](#noble-platform)
+  + [Backends: wasm, wasm_threads](#backends-wasm-wasm_threads)
   + [Stubs](#stubs)
   + [Threads](#threads)
   + [Streaming](#streaming)
@@ -73,11 +72,10 @@ blake3(new Uint8Array([0xca, 0xfe]));
   + [Streaming ciphers](#streaming-ciphers)
   + [Scrypt, Argon, PBKDF](#scrypt-argon-pbkdf)
   + [MACs](#macs)
-  + [WebCrypto Hashes + KDF/MAC](#webcrypto-hashes--kdfmac)
-  + [WebCrypto Ciphers](#webcrypto-ciphers)
 * [Internals](#internals)
   + [Why one package for hashes & ciphers?](#why-one-package-for-hashes--ciphers)
   + [Differences from noble](#differences-from-noble)
+  + [Debugging: runtime backend](#debugging-runtime-backend)
   + [Deno and Web Workers](#deno-and-web-workers)
   + [Contributing](#contributing)
 * [Speed](#speed)
@@ -136,93 +134,21 @@ MACs (`poly1305` / `ghash` / `polyval` / `cmac`) are hash-like, with extra `key`
 
 KDFs are `kdf(password, salt, opts?)` and `kdf.async(...)`.
 
-### Backends: wasm, wasm_threads, js, noble, webcrypto, runtime
+### Backends: wasm, wasm_threads
 
 ```ts
 import { sha256 } from '@awasm/noble'; // wasm
 import { sha256 as sha256wasm_threads } from '@awasm/noble/wasm_threads.js';
-import { sha256 as sha256js } from '@awasm/noble/js.js';
-import { sha256 as sha256noble } from '@awasm/noble/noble.js';
-import { sha256 as sha256wc } from '@awasm/noble/webcrypto.js';
-import { sha256 as sha256rn } from '@awasm/noble/runtime.js';
 
-for (const hash of [sha256, sha256wasm_threads, sha256js, sha256noble, sha256rn]) {
+for (const hash of [sha256, sha256wasm_threads]) {
   console.log(hash(new Uint8Array([1, 2, 3])));
 }
-for (const hash of [sha256wc]) {
-  console.log(await hash.async(new Uint8Array([1, 2, 3])));
-}
 ```
-
-4 backends are produced from 1 source code, by awasm-compiler:
 
 1. **wasm:** JS files containing wasm binaries in base64 strings. Requires `wasm-unsafe-eval` CORS policy to work.
     - Check out [`examples`](./examples) for node.js & vercel example of proper headers
 2. **wasm_threads:** identical to wasm, but faster due to web workers. Requires `Cross-Origin-Opener-Policy: same-origin` & `Cross-Origin-Embedder-Policy: require-corp` CORS policies to work.
     - Check out [`examples`](./examples) for node.js & vercel example of proper headers
-3. **js:** JS files without WASM. Extra optimizations (like loop unrolling) are auto-applied, to make everything fast.
-4. **runtime:** slowly executes source code in-place. Tiny bundle size, useful for debugging. Depends on `@awasm/compiler`
-
-Additionally, **noble** wraps `@noble/hashes` and `@noble/ciphers`, and **webcrypto** wraps built-in `WebCrypto` methods. WebCrypto is async-only.
-
-### Noble platform
-
-The `@awasm/noble/noble.js` platform is a static wrapper around `@noble/hashes`
-and `@noble/ciphers`. Those libraries are battle-tested and independently
-audited. The wrapper gives them the same awasm API as the compiled backends,
-including `.chunks(...)`, `.parallel(...)`, `out`, `outPos`, and stubs.
-
-`@awasm/noble` keeps `@noble/hashes` and `@noble/ciphers` as optional peer
-dependencies, so installing `@awasm/noble` alone does not pull them in. Install
-them only when you import the noble platform:
-
-```sh
-npm install @awasm/noble @noble/hashes @noble/ciphers
-```
-
-```ts
-import { sha256 } from '@awasm/noble/noble.js';
-
-const msgs = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])];
-console.log(sha256.parallel(msgs));
-```
-
-This is useful for libraries that want awasm's API without forcing WASM on
-users. A library can export stubs, install noble as the default, and still allow
-applications to switch to faster wasm/js/wasm_threads platforms when
-performance matters.
-
-```json
-{
-  "dependencies": {
-    "@awasm/noble": "^0.1.2"
-  },
-  "peerDependencies": {
-    "@noble/ciphers": "~2.2.0",
-    "@noble/hashes": "~2.2.0"
-  }
-}
-```
-
-```ts
-// inside a library
-import { sha256, chacha20poly1305 } from '@awasm/noble/stub.js';
-import { sha256 as nobleSha256, chacha20poly1305 as nobleChaCha } from '@awasm/noble/noble.js';
-
-sha256.install(nobleSha256, { onlyMissing: true });
-chacha20poly1305.install(nobleChaCha, { onlyMissing: true });
-
-export { sha256, chacha20poly1305 };
-```
-
-```ts
-// inside an application that wants a faster backend
-import { sha256 } from 'my-library';
-import { sha256 as wasmSha256 } from '@awasm/noble/wasm_threads.js';
-
-sha256.install(wasmSha256);
-console.log(sha256.parallel([new Uint8Array([1, 2, 3])]));
-```
 
 ### Stubs
 
@@ -233,7 +159,7 @@ Imagine you have a high-level library ("awasm-react"). It's not the best idea to
 wasm methods there, because users of the library may not want wasm.
 
 Instead, you use stub, with (default) wasm inside. User then is able to switch the env any time
-to JS, WebCrypto, or other backend.
+to wasm_threads or other backend.
 
 ```ts
 import { sha256 } from '@awasm/noble/stub.js';
@@ -246,17 +172,10 @@ import { sha256 as sha256wasm } from '@awasm/noble';
 sha256.install(sha256wasm);
 hash();
 
-// Switch to JS
-import { sha256 as sha256js } from '@awasm/noble/js.js';
-sha256.install(sha256js);
+// Switch to threaded WASM
+import { sha256 as sha256threads } from '@awasm/noble/wasm_threads.js';
+sha256.install(sha256threads);
 hash();
-
-// Switch to WebCrypto
-import { sha256 as sha256Web } from '@awasm/noble/webcrypto.js';
-if (await sha256Web.isSupported()) {
-  sha256.install(sha256Web);
-  console.log(await sha256.async(new Uint8Array([1, 2, 3]))); // generic
-}
 ```
 
 `install(impl, { onlyMissing: true })` installs only when the stub is empty.
@@ -540,43 +459,6 @@ const c = cmac(msg, key16); // note order: (message, key)
 deepStrictEqual(poly1305.parallel([msg, msg], key32), [p, p]);
 ```
 
-### WebCrypto Hashes + KDF/MAC
-
-```ts
-import { deepStrictEqual, throws } from 'node:assert';
-import { sha256, hmac, hkdf, pbkdf2 } from '@awasm/noble/webcrypto.js';
-import { sha256 as sha256wasm } from '@awasm/noble';
-
-const msg = new Uint8Array([1, 2, 3]);
-const key = new Uint8Array([7, 8, 9]);
-const salt = new Uint8Array([4, 5, 6]);
-
-if (await sha256.isSupported()) {
-  deepStrictEqual(await sha256.async(msg), sha256wasm(msg));
-  await hmac(sha256, key, msg);
-  await hkdf(sha256, key, salt, msg, 32);
-  await pbkdf2(sha256).async(key, salt, { c: 10, dkLen: 32 });
-}
-throws(() => pbkdf2(sha256)(key, salt, { c: 10, dkLen: 32 })); // sync is not supported
-throws(() => sha256(msg)); // sync is not supported
-```
-
-### WebCrypto Ciphers
-
-```ts
-import { cbc, ctr, gcm } from '@awasm/noble/webcrypto.js';
-
-const key = new Uint8Array(32).fill(1);
-const iv16 = new Uint8Array(16).fill(2);
-const iv12 = new Uint8Array(12).fill(3);
-const aad = new Uint8Array(8).fill(4);
-const plaintext = new Uint8Array(64).fill(5);
-
-if (await cbc.isSupported()) await cbc(key, iv16).encrypt.async(plaintext);
-if (await ctr.isSupported()) await ctr(key, iv16).encrypt.async(plaintext);
-if (await gcm.isSupported()) await gcm(key, iv12, aad).encrypt.async(plaintext);
-```
-
 ## Internals
 
 To set up the repository:
@@ -625,6 +507,16 @@ keccakprg, rngAesCtr, rngChacha, kmac, cshake, turboshake, kt128, ff1.
   - parallel: `mac.parallel([msg1, msg2], key)` or `mac.parallel([msg1, msg2], { key })`
   - streaming: `mac.create(key).update(...).digest()` or `mac.create({ key }).update(...).digest()`
 - `secretbox` is alias to `xsalsa20poly1305` (for libsodium / nacl-style API naming), with `seal/open` methods.
+
+### Debugging: runtime backend
+
+`@awasm/noble/runtime.js` slowly executes module source code in-place, without
+compiled wasm. Tiny bundle size; useful only for debugging. Depends on `@awasm/compiler`.
+
+```ts
+import { sha256 } from '@awasm/noble/runtime.js';
+console.log(sha256(new Uint8Array([1, 2, 3])));
+```
 
 ### Deno and Web Workers
 

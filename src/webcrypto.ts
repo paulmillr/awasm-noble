@@ -107,8 +107,11 @@ const getCryptParams = (algo: BlockMode, nonce: Uint8Array, aad?: Uint8Array) =>
   // Use the full AES counter block so WebCrypto CTR matches the sync ctr() wrapper on low-64 carry.
   if (algo === mode.CTR) return { name: mode.CTR, counter: nonce, length: 128 };
   if (algo === mode.GCM) {
-    // WebCrypto defaults AES-GCM tags to 128 bits; the factory exposes def.tagLength separately.
-    return aad ? { name: algo, iv: nonce, additionalData: aad } : { name: algo, iv: nonce };
+    // Set every dictionary member as an own property: some backends (e.g. Node v22/v24) copy params
+    // into a plain object, so the null-prototype snapshot in crypt() alone does not stop a polluted
+    // Object.prototype.tagLength / additionalData from leaking in. 128-bit tags are the spec
+    // default; empty AAD is identical to absent AAD in GCM.
+    return { name: algo, iv: nonce, additionalData: aad || new Uint8Array(0), tagLength: 128 };
   }
   throw new Error('unknown block mode');
 };
