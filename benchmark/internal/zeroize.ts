@@ -1,6 +1,6 @@
 import compare from '@paulmillr/jsbt/benchmark-compare.js';
 
-import { cleanFast } from '../../src/utils.ts';
+import { cleanFast } from '../../src/_utils.ts';
 
 const KB = 1024;
 const MB = 1024 * KB;

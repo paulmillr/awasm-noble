@@ -28,7 +28,7 @@ const targetTypeImports = () =>
     `import type { Asyncify, KDFInput } from '../../utils.ts';`,
     `import type { Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
     `import type { Cipher, CipherDef, CipherFactory } from '../../ciphers-abstract.ts';`,
-    `import type { KDF, ScryptOpts, ArgonOpts } from '../../kdf.ts';`,
+    `import type { KDF, ScryptOpts, ArgonOpts } from '../../_kdf.ts';`,
   ].join('\n');
 const targetTypeExports = () =>
   [

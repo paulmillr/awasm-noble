@@ -5,10 +5,11 @@
  */
 import * as constants from './constants.ts';
 import { EMPTY_HASH_OPTS, type HashDef } from './hashes-abstract.ts';
-import { mkArgon2d, mkArgon2i, mkArgon2id, mkScrypt } from './kdf.ts';
+import { mkArgon2d, mkArgon2i, mkArgon2id, mkScrypt } from './_kdf.ts';
+import { oidNist } from './_utils.ts';
 import type { Modules } from './modules/index.ts';
 import type * as TYPES from './targets/types.ts';
-import { abytes, anumber, oidNist, u32, u8 } from './utils.ts';
+import { abytes, anumber, u32, u8 } from './utils.ts';
 
 // Lazy-init Keccak round constants once per module instance (avoid JS->WASM crossing per hash).
 const keccakInited = /* @__PURE__ */ new WeakSet<object>();

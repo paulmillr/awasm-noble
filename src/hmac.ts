@@ -3,7 +3,8 @@
  * @module
  */
 import type { HashInstance, HashStream } from './hashes-abstract.ts';
-import { abytes, ahash, aoutput, clean } from './utils.ts';
+import { ahash, aoutput } from './_utils.ts';
+import { abytes, clean } from './utils.ts';
 
 /** Streaming HMAC helper returned by `hmac.create(...)`. */
 export interface HMACStream {

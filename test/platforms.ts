@@ -2,7 +2,8 @@ import { should } from '@paulmillr/jsbt/test.js';
 import * as wasm from '../src/targets/wasm/index.ts';
 import { expand, extract, hkdf } from '../src/hkdf.ts';
 import { hmac } from '../src/hmac.ts';
-import { pbkdf2, SCRYPT_BATCH } from '../src/kdf.ts';
+import { SCRYPT_BATCH } from '../src/_kdf.ts';
+import { pbkdf2 } from '../src/kdf.ts';
 import * as wasm_threads from '../src/targets/wasm_threads/index.ts';
 import { watchMemory } from './zero-check.ts';
 

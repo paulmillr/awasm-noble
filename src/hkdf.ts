@@ -4,7 +4,8 @@
  */
 import { type HashInstance } from './hashes-abstract.ts';
 import { hmac } from './hmac.ts';
-import { abytes, ahash, anumber, clean } from './utils.ts';
+import { ahash } from './_utils.ts';
+import { abytes, anumber, clean } from './utils.ts';
 
 /**
  * HKDF-extract from spec. Less important part. `HKDF-Extract(IKM, salt) -> PRK`

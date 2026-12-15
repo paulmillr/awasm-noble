@@ -2,18 +2,8 @@
  * Abstract logic for hashes.
  * @module
  */
-import {
-  aobject,
-  abytes,
-  anumber,
-  copyBytes,
-  copyFast,
-  isBytes,
-  mkAsync,
-  type AsyncRunOpts,
-  type AsyncSetup,
-  type Asyncify,
-} from './utils.ts';
+import { aobject, copyBytes, copyFast, mkAsync, type AsyncSetup } from './_utils.ts';
+import { abytes, anumber, isBytes, type AsyncRunOpts, type Asyncify } from './utils.ts';
 
 export type HashMod = {
   digest?(

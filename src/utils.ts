@@ -2,26 +2,10 @@
  * Utilities: assertions, conversions.
  * @module
  */
-import type { HashInstance } from './hashes-abstract.ts';
-
-export function aobject<T extends object>(obj: unknown, kind: string): T {
-  if (!(typeof obj === 'object' && obj !== null))
-    throw new Error(`expected ${kind} to be an object`);
-  return obj as T;
-}
 
 /** Whether the current platform is little-endian. */
 export const isLE: boolean = /* @__PURE__ */ (() =>
   new Uint8Array(new Uint32Array([0x11223344]).buffer)[0] === 0x44)();
-
-const assertLE = (littleEndian = isLE) => {
-  if (littleEndian) return;
-  // Fail closed on BE for now: qemu-smoke checks still showed broken wasm outputs, and the JS
-  // target would need a dedicated BE compilation path that is not currently generated.
-  throw new Error('big-endian platforms are unsupported');
-};
-
-assertLE();
 
 /** Checks if something is Uint8Array. Be careful: nodejs Buffer will return true. */
 /**
@@ -95,53 +79,6 @@ export function abytes(value: Uint8Array, length?: number, title: string = ''): 
   return value as Uint8Array;
 }
 
-/**
- * Asserts an output buffer is a byte array with sufficient capacity.
- * @param out - destination buffer.
- * @param instance - object exposing `outputLen`.
- * @throws On wrong argument types. {@link TypeError}
- * @throws On wrong argument ranges or values. {@link RangeError}
- * @example
- * ```ts
- * import { aoutput } from '@awasm/noble/utils.js';
- * aoutput(new Uint8Array(32), { outputLen: 32 });
- * ```
- */
-export function aoutput(out: any, instance: any): void {
-  abytes(out, undefined, 'output');
-  const min = aobject<{ outputLen: number }>(instance, 'instance').outputLen;
-  anumber(min, 'instance.outputLen');
-  if (out.length < min) {
-    // Shared digestInto() contracts treat undersized destinations as a range problem, not a
-    // generic runtime failure, so callers can distinguish "wrong type" from "too short".
-    throw new RangeError('digestInto() expects output buffer of length at least ' + min);
-  }
-}
-
-/**
- * Asserts a hash surface looks like one produced by the hash factory.
- * @param h - hash surface to validate.
- * @throws On wrong argument types. {@link TypeError}
- * @throws On wrong argument ranges or values. {@link RangeError}
- * @throws If a documented runtime validation or state check fails. {@link Error}
- * @example
- * ```ts
- * import { sha256 } from '@awasm/noble';
- * import { ahash } from '@awasm/noble/utils.js';
- * ahash(sha256);
- * ```
- */
-export function ahash<Opts>(h: HashInstance<Opts>): void {
-  if (typeof h !== 'function' || typeof h.create !== 'function')
-    throw new TypeError('Hash must created by hashes.mkHash');
-  anumber(h.outputLen);
-  anumber(h.blockLen);
-  // HMAC and KDF callers treat these as real byte lengths; allowing zero lets fake wrappers pass
-  // validation and can produce empty outputs instead of failing fast.
-  if (h.outputLen < 1) throw new Error('"outputLen" must be >= 1');
-  if (h.blockLen < 1) throw new Error('"blockLen" must be >= 1');
-}
-
 /** Generic type encompassing 8/16/32-byte arrays - but not 64-byte. */
 // prettier-ignore
 export type TypedArray = Int8Array | Uint8ClampedArray | Uint8Array |
@@ -193,34 +130,6 @@ export function clean(...arrays: TypedArray[]): void {
   }
 }
 
-// JS `.fill(0)` can be surprisingly slow on large buffers; chunked `.set` tends to be faster.
-// This is used by ciphers to clear large staging buffers without making perf unusable.
-/**
- * Fast zeroization for large byte buffers.
- * @param dst - destination buffer.
- * @param len - prefix length to clear.
- * @example
- * ```ts
- * import { cleanFast } from '@awasm/noble/utils.js';
- * cleanFast(new Uint8Array(16), 8);
- * ```
- */
-export const cleanFast: (dst: Uint8Array, len?: number) => void = (() => {
-  let zero: Uint8Array | undefined;
-  return (dst: Uint8Array, len: number = dst.length): void => {
-    abytes(dst);
-    anumber(len, 'len');
-    if (len > dst.length)
-      throw new Error(`"len" expected <= dst.length, got len=${len} dst.length=${dst.length}`);
-    if (!len) return;
-    // Keep the zero chunk inside the export so bundles that don't use cleanFast can drop it too.
-    const chunk = zero || (zero = /* @__PURE__ */ new Uint8Array(1024 * 1024));
-    let off = 0;
-    for (; off + chunk.length <= len; off += chunk.length) dst.set(chunk, off);
-    if (off < len) dst.fill(0, off, len);
-  };
-})();
-
 /**
  * Create a DataView over the same buffer region; writes through it mutate the original array.
  * @param arr - source typed-array view.
@@ -257,10 +166,6 @@ export function overlapBytes(a: Uint8Array, b: Uint8Array): boolean {
     b.byteOffset < a.byteOffset + a.byteLength
   );
 }
-
-export const __TEST: Readonly<{ assertLE: typeof assertLE }> = /* @__PURE__ */ Object.freeze({
-  assertLE,
-});
 
 // Global symbols, but ts doesn't see them: https://github.com/microsoft/TypeScript/issues/31535
 declare const TextEncoder: any;
@@ -318,128 +223,6 @@ export function concatBytes(...arrays: Uint8Array[]): Uint8Array {
   return res as Uint8Array;
 }
 
-/**
- * Fast copy for validated, in-bounds byte ranges.
- * Overlap is intentionally unsupported here for speed: hot callers only pass disjoint ranges,
- * and same-buffer moves must use copyWithin()/set() at the call site instead.
- * @param dst - destination byte array.
- * @param dstPos - write offset in destination.
- * @param src - source byte array.
- * @param srcPos - read offset in source.
- * @param len - number of bytes to copy.
- * @example
- * ```ts
- * import { copyFast } from '@awasm/noble/utils.js';
- * const dst = new Uint8Array(4);
- * copyFast(dst, 1, new Uint8Array([7, 8]), 0, 2);
- * ```
- */
-export function copyFast(
-  dst: Uint8Array,
-  dstPos: number,
-  src: Uint8Array,
-  srcPos: number,
-  len: number
-): void {
-  if (len <= 0) return;
-  if (srcPos === 0 && len === src.length) dst.set(src, dstPos);
-  else if (len <= 64) for (let i = 0; i < len; i++) dst[dstPos + i] = src[srcPos + i];
-  else dst.set(src.subarray(srcPos, srcPos + len), dstPos);
-}
-
-/**
- * Fast copy for validated, in-bounds 32-bit word ranges.
- * Overlap is intentionally unsupported here for speed: hot callers only pass disjoint ranges,
- * and same-buffer moves must use copyWithin()/set() at the call site instead.
- * @param dst - destination word array.
- * @param dstPos - write offset in destination.
- * @param src - source word array.
- * @param srcPos - read offset in source.
- * @param len - number of words to copy.
- * @example
- * ```ts
- * import { copyFast32 } from '@awasm/noble/utils.js';
- * const dst = new Uint32Array(4);
- * copyFast32(dst, 1, new Uint32Array([7, 8]), 0, 2);
- * ```
- */
-export function copyFast32(
-  dst: Uint32Array,
-  dstPos: number,
-  src: Uint32Array,
-  srcPos: number,
-  len: number
-): void {
-  if (len <= 0) return;
-  if (len <= 64) for (let i = 0; i < len; i++) dst[dstPos + i] = src[srcPos + i];
-  else dst.set(src.subarray(srcPos, srcPos + len), dstPos);
-}
-
-/**
- * Callers must pass a validated byte array; Uint8Array.from() would otherwise coerce arbitrary iterables.
- * Copies into a detached Uint8Array instead of using slice(), because Buffer.slice() aliases memory.
- * @param bytes - bytes to copy.
- * @returns Detached copy of the input bytes.
- * @throws On wrong argument types. {@link TypeError}
- * @example
- * ```ts
- * import { copyBytes } from '@awasm/noble/utils.js';
- * copyBytes(new Uint8Array([1, 2, 3]));
- * ```
- */
-export function copyBytes(bytes: Uint8Array): Uint8Array {
-  // `Uint8Array.from(...)` would also accept arrays / other typed arrays. Keep this helper strict
-  // because callers use it at byte-validation boundaries before mutating the detached copy.
-  return Uint8Array.from(abytes(bytes));
-}
-
-/**
- * Creates OID opts for NIST hashes, with prefix 06 09 60 86 48 01 65 03 04 02.
- * Current callers pass one-byte hashAlgs suffixes for 2.16.840.1.101.3.4.2.<suffix>,
- * so the DER length byte stays 0x09.
- * @param suffix - final OID suffix byte.
- * @returns DER-encoded OID bytes.
- * @example
- * ```ts
- * import { oidNist } from '@awasm/noble/utils.js';
- * oidNist(1);
- * ```
- */
-export const oidNist = (suffix: number) =>
-  Uint8Array.from([0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, suffix]);
-
-type EmptyObj = {};
-/**
- * Merges default options and passed options.
- * This mutates `defaults`, so callers pass fresh defaults when they need reuse.
- * @param defaults - default option object.
- * @param opts - caller-provided overrides.
- * @returns Merged options object.
- * @throws On wrong argument types. {@link TypeError}
- * @example
- * ```ts
- * import { checkOpts } from '@awasm/noble/utils.js';
- * checkOpts({ a: 1 }, { b: 2 });
- * ```
- */
-export function checkOpts<T1 extends EmptyObj, T2 extends EmptyObj>(
-  defaults: T1,
-  opts?: T2
-): T1 & T2 {
-  aobject(defaults, 'defaults');
-  if (opts !== undefined) {
-    if (isBytes(opts)) throw new TypeError('"opts" expected object, got Uint8Array');
-    if (opts instanceof Date) throw new TypeError('"opts" expected object, got Date');
-    aobject(opts, 'opts');
-  }
-  const merged = Object.assign(defaults, opts);
-  return merged as T1 & T2;
-}
-
-/*
-Make sync/async versions from the same generator body.
-Used by KDFs, hash async wrappers, and cipher async wrappers.
-*/
 /** Async execution options shared by generator-backed wrappers. */
 export type AsyncOpts = {
   /** Total number of progress units for the run. */
@@ -471,191 +254,12 @@ export type AsyncOpts = {
 /** Common async-call options for APIs that expose `.async(...)`. */
 export type AsyncRunOpts = Pick<AsyncOpts, 'asyncTick' | 'onProgress' | 'nextTick'>;
 
-/** Factory that turns per-call async options into a progress/yield callback. */
-export type AsyncSetup = (opts: AsyncOpts) => (inc?: number) => boolean;
-type AsyncSetupMode = AsyncSetup & { isAsync?: boolean };
 /** Function with a matching `.async(...)` variant. */
 export type AsyncFn<T extends any[], R> = ((...args: T) => R) & {
   async: (...args: T) => Promise<R>;
 };
 /** Converts a sync function shape into a sync + async callable shape. */
 export type Asyncify<F extends (...args: any[]) => any> = AsyncFn<Parameters<F>, ReturnType<F>>;
-const progressError = 'onProgress callback must not start another operation before it returns';
-let progressDepth = 0;
-const progressCall = (callback: (progress: number) => void, progress: number) => {
-  // Apply one uniform callback-extent policy even when wrappers use unrelated backends.
-  progressDepth++;
-  try {
-    callback(progress);
-  } finally {
-    progressDepth--;
-  }
-};
-/**
- * Build sync and async wrappers from the same generator body.
- * While an `onProgress` callback runs, every wrapper from this module instance rejects entry.
- * @param cb_ - generator callback shared by sync and async variants.
- * @returns Function exposing both sync and `.async(...)` entrypoints.
- * @example
- * ```ts
- * import { mkAsync } from '@awasm/noble/utils.js';
- * const twice = mkAsync(function* (_setup, value: number) {
- *   return value * 2;
- * });
- * await twice.async(2);
- * ```
- */
-export function mkAsync<T extends any[], R>(
-  cb_: (setup: AsyncSetup, ...args: T) => Generator<unknown, R, unknown>
-): AsyncFn<T, R> {
-  const cb = cb_ as (setup: AsyncSetup, ...args: T) => Generator<unknown, R, unknown>;
-  const genSetup = () => {
-    let setupDone = false;
-    let progressTotal = -1;
-    let done = 0;
-    let stateBytes = 0;
-    let state: Uint8Array | undefined;
-    let onSave = (_state: Uint8Array) => {};
-    let onRestore = (_state: Uint8Array) => {};
-    /**
-     * Default scheduler yields to the Promise microtask queue.
-     * Callers can pass `nextTick` when they need a custom scheduler.
-     */
-    let onNextTick = async () => {};
-    return {
-      save: () => {
-        if (!stateBytes) return;
-        if (!state) state = new Uint8Array(stateBytes);
-        onSave(state);
-      },
-      restore: () => {
-        if (!state) return;
-        onRestore(state);
-      },
-      nextTick: () => onNextTick(),
-      onEnd: () => {
-        // setup() can be skipped on explicit sync fast-paths.
-        if (progressTotal < 0) return;
-        if (done !== progressTotal)
-          throw new Error(`done (${done}) < progressTotal(${progressTotal})`);
-      },
-      setup: (_opts: AsyncOpts) => {
-        const rawOpts = _opts as AsyncOpts;
-        if (setupDone) throw new Error('setup already called');
-        setupDone = true;
-        const opts = { ...rawOpts };
-        if (opts.asyncTick === undefined) delete opts.asyncTick; // will override defaults otherwise
-        const {
-          asyncTick,
-          onProgress,
-          stateBytes: _stateBytes,
-          save,
-          restore,
-          nextTick,
-          total,
-        } = checkOpts({ asyncTick: 10 }, opts);
-        anumber(asyncTick, 'asyncTick');
-        anumber(total, 'total');
-        progressTotal = total;
-        for (const [k, v] of Object.entries({ onProgress, save, restore, nextTick })) {
-          if (v !== undefined && typeof v !== 'function')
-            throw new Error(`${k} must be a function`);
-        }
-        if (_stateBytes !== undefined) anumber(_stateBytes, 'stateBytes');
-        if (_stateBytes !== undefined) stateBytes = _stateBytes;
-        if ((save !== undefined || restore !== undefined) && !stateBytes)
-          throw new Error('stateBytes must be a positive integer when save/restore is used');
-        if (save !== undefined) onSave = save;
-        if (restore !== undefined) onRestore = restore;
-        if (nextTick !== undefined) onNextTick = nextTick;
-        let ts = Date.now();
-        const needReturn = () => {
-          // Date.now() is not monotonic, so in case if clock goes backwards we return return control too
-          const diff = Date.now() - ts;
-          if (diff >= 0 && diff < asyncTick) return false;
-          ts += diff;
-          return true;
-        };
-        // Invoke callback if progress changes from 10.01 to 10.02
-        // Allows to draw smooth progress bar on up to 8K screen
-        const callbackPer = Math.max(Math.floor(progressTotal / 10000), 1);
-        let progress = (inc: number = 1) => {
-          done += inc;
-          return needReturn();
-        };
-        if (onProgress) {
-          progress = (inc: number = 1) => {
-            done += inc;
-            if (onProgress && (!(done % callbackPer) || done === total))
-              progressCall(onProgress, total ? done / total : 1);
-            return needReturn();
-          };
-        }
-        return progress;
-      },
-    };
-  };
-  const res = (...args: T) => {
-    if (progressDepth) throw new Error(progressError);
-    let setupDone = false;
-    let progressTotal = -1;
-    let done = 0;
-    const setup = ((opts: AsyncOpts) => {
-      const rawOpts = opts as AsyncOpts;
-      if (setupDone) throw new Error('setup already called');
-      setupDone = true;
-      anumber(rawOpts.total, 'total');
-      progressTotal = rawOpts.total;
-      const onProgress = rawOpts.onProgress;
-      if (onProgress !== undefined && typeof onProgress !== 'function')
-        throw new Error('onProgress must be a function');
-      if (!onProgress) {
-        return (inc: number = 1) => {
-          done += inc;
-          return false;
-        };
-      }
-      const callbackPer = Math.max(Math.floor(progressTotal / 10000), 1);
-      return (inc: number = 1) => {
-        done += inc;
-        // Keep zero-total sync progress aligned with the async path for empty-input callers.
-        if (!(done % callbackPer) || done === progressTotal)
-          progressCall(onProgress, progressTotal ? done / progressTotal : 1);
-        return false;
-      };
-    }) as AsyncSetupMode;
-    setup.isAsync = false;
-    const g = cb(setup, ...args);
-    let r = g.next();
-    while (!r.done) r = g.next();
-    if (progressTotal >= 0 && done !== progressTotal)
-      throw new Error(`done (${done}) < progressTotal(${progressTotal})`);
-    return r.value;
-  };
-  res.async = async (...args: T) => {
-    if (progressDepth) throw new Error(progressError);
-    const { setup, save, restore, onEnd, nextTick } = genSetup();
-    const setupMode = setup as AsyncSetupMode;
-    setupMode.isAsync = true;
-    const g = cb(setupMode, ...args);
-    let r = g.next();
-    while (!r.done) {
-      save();
-      try {
-        await nextTick();
-      } catch (error) {
-        // Give the suspended generator a chance to release its private buffers.
-        g.return(undefined as R);
-        throw error;
-      }
-      restore();
-      r = g.next();
-    }
-    onEnd();
-    return r.value;
-  };
-  return res;
-}
 
 /**
  * Cryptographically secure PRNG. Uses internal OS-level `crypto.getRandomValues`.

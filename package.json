@@ -4,8 +4,9 @@
   "description": "Auditable WASM implementation of cryptographic hashes & ciphers",
   "files": [
     "src",
-    "modules",
+    "!src/targets/runtime",
     "targets",
+    "!targets/runtime",
     "*.js",
     "*.d.ts",
     "*.d.ts.map"

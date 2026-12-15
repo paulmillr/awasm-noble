@@ -9,7 +9,7 @@ import type { Modules } from './modules/index.ts';
 import type * as TYPES from './targets/types.ts';
 import { abytes, anumber } from './utils.ts';
 
-export const limit = (name: string, min: number, max: number) => (value: number) => {
+const limit = (name: string, min: number, max: number) => (value: number) => {
   if (!Number.isSafeInteger(value) || min > value || value > max) {
     const minmax = '[' + min + '..' + max + ']';
     throw new Error('' + name + ': expected value in range ' + minmax + ', got ' + value);
@@ -28,11 +28,11 @@ const setCounterBytes = (c: Uint8Array, counter: number) => {
   c[7] = 0;
 };
 
-export type ArxOpts = {
+type ArxOpts = {
   counter?: number;
 };
 
-export type ArxInit = {
+type ArxInit = {
   allowShortKeys: boolean;
   extendNonce?: boolean;
   counterLength: number;
@@ -48,7 +48,7 @@ const arxLimit = (len: number, args?: unknown[], pending = 0) => {
 };
 
 // Validations live in validate() because init() is lazy; tests expect errors at factory creation.
-export const initArx = (
+const initArx = (
   mod: any,
   key: Uint8Array,
   nonce: Uint8Array,

@@ -7,7 +7,7 @@
 import type { Scope, Val } from '@awasm/compiler/module.js';
 import { Module, array } from '@awasm/compiler/module.js';
 import { type TypeName } from '@awasm/compiler/types.js';
-import { ARGON2_SYNC_POINTS, ARGON_MAX_BLOCKS, SCRYPT_BATCH } from '../kdf.ts';
+import { ARGON2_SYNC_POINTS, ARGON_MAX_BLOCKS, SCRYPT_BATCH } from '../_kdf.ts';
 import { salsaCore } from './ciphers.ts';
 
 const _0xffffffffn = /* @__PURE__ */ BigInt(0xffffffff);

@@ -2,16 +2,8 @@
  * Abstract logic for ciphers.
  * @module
  */
-import {
-  abytes,
-  cleanFast,
-  copyBytes,
-  copyFast,
-  isBytes,
-  mkAsync,
-  type AsyncRunOpts,
-  type AsyncSetup,
-} from './utils.ts';
+import { cleanFast, copyBytes, copyFast, mkAsync, type AsyncSetup } from './_utils.ts';
+import { abytes, isBytes, type AsyncRunOpts } from './utils.ts';
 
 /** Configured cipher instance with one-shot encrypt/decrypt helpers. */
 export type Cipher = {

@@ -2,7 +2,9 @@ import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, rejects, throws } from 'node:assert';
 import * as random from '@paulmillr/jsbt/random.js';
 import { hmac } from '../src/hmac.ts';
-import * as u from '../src/utils.ts';
+import * as _u from '../src/_utils.ts';
+import * as pubU from '../src/utils.ts';
+const u = { ...pubU, ..._u };
 
 const spoofDataView = () => new (class Uint8Array extends DataView {})(new ArrayBuffer(4));
 const spoofU16 = () => new (class Uint8Array extends Uint16Array {})([0x0102, 0x0304]);
