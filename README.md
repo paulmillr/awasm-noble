@@ -459,7 +459,7 @@ WP.stop();
 
 > `npm run bench`
 
-Benchmarks measured on Apple M4.
+Benchmarks measured on Apple M5.
 
 Prefer `.chunks()` for multiple <1mb inputs. Prefer streaming api `.update()` for >=1mb inputs.
 
@@ -468,25 +468,25 @@ Online benchmark (BLAKE3 checksum calculator) is available on [the demo website 
 ### wasm_threads
 
 ```
-sha256 x 7.45 gib/sec
-sha512 x 8.44 gib/sec
-sha3_256 x 5.79 gib/sec
-sha3_512 x 3.34 gib/sec
-blake2b x 13 gib/sec
-blake2s x 8.79 gib/sec
-blake3 48x1mb x 12.2 gib/sec
-blake3 1x1gb x 10.8 gib/sec
-ripemd160 x 7.03 gib/sec
-md5 x 9.29 gib/sec
-sha1 x 8.98 gib/sec
+sha256 x 9.0 gib/sec
+sha512 x 10.4 gib/sec
+sha3_256 x 8.5 gib/sec
+sha3_512 x 4.8 gib/sec
+blake2b x 15.7 gib/sec
+blake2s x 10.8 gib/sec
+blake3 128x1mb x 14.5 gib/sec
+blake3 1x1gb x 11.1 gib/sec
+ripemd160 x 8.3 gib/sec
+md5 x 10.9 gib/sec
+sha1 x 10.4 gib/sec
 # ciphers, input: 10mb, +threads
-chacha20poly1305 x 4.83 gib/sec
-aes-gcm-256 x 2.27 gib/sec
-aes-gcm-siv-256 x 1.5 gib/sec
-chacha20 x 6.86 gib/sec
-aes-ecb-256 x 2.66 gib/sec
-aes-cbc-256 x 269 mib/sec
-aes-ctr-256 x 3.56 gib/sec
+chacha20poly1305 x 5.5 gib/sec
+aes-gcm-256 x 2.7 gib/sec
+aes-gcm-siv-256 x 1.8 gib/sec
+chacha20 x 8.0 gib/sec
+aes-ecb-256 x 3.1 gib/sec
+aes-cbc-256 x 299 mib/sec
+aes-ctr-256 x 4.1 gib/sec
 ```
 
 ### wasm (no threads)
