@@ -1,4 +1,5 @@
 import * as wasm_threads from '../src/targets/wasm_threads/index.ts';
+import { WP } from '../src/workers.ts';
 
 let SEED = 0x9e3779b9;
 function rbuf(n: number) {
@@ -25,30 +26,72 @@ const BUFFERS = {
   '10mb': rbuf(1024 * 1024 * 10),
   '100mb': rbuf(1024 * 1024 * 100),
 };
-const CHUNKS_ = [1, 2, 4, 8, 16, 32, 40, 48, 56, 64, 72, 80, 88, 96, 128];
+const CHUNKS_ = [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 128];
 const now = () => process.hrtime.bigint();
+const SECOND = 10 ** 9;
+
+function measureMedianNs(fn: () => unknown, minMs: number, maxRuns: number): number {
+  fn(); // warm up JIT / caches / workers
+  const times: number[] = [];
+  const t0 = now();
+  const limitNs = BigInt(minMs) * 1_000_000n;
+  for (let i = 0; i < maxRuns; i++) {
+    const start = now();
+    fn();
+    times.push(Number(now() - start));
+    if (i >= 2 && now() - t0 >= limitNs) break;
+  }
+  times.sort((a, b) => a - b);
+  return times[times.length >> 1];
+}
+
 async function main_threads() {
   const libs = wasm_threads;
-  const hashes = ['sha256', 'sha512', 'sha3_256', 'sha3_512', 'blake2b', 'blake2s', 'blake3', 'sha1', 'ripemd160'];
-  let res;
+  const hashes = [
+    'sha256',
+    'sha512',
+    'sha3_256',
+    'sha3_512',
+    'blake2b',
+    'blake2s',
+    'blake3',
+    'sha1',
+    'ripemd160',
+  ] as const;
+
+  await WP.waitOnline();
+  // Pre-install all hash modules onto every worker before measuring.
+  const tiny = [BUFFERS['32b']];
+  for (const hashName of hashes) libs[hashName].parallel(tiny);
+  await WP.waitOnline();
+
+  let res: Uint8Array[] | undefined;
   for (const hashName of hashes) {
     const hash = libs[hashName];
     for (const [bufName, data] of Object.entries(BUFFERS)) {
-      for (let chunk of CHUNKS_) {
+      const mib = data.byteLength / (1024 * 1024);
+      const minMs = bufName === '100mb' ? 0 : bufName === '10mb' ? 80 : 25;
+      const maxRuns = bufName === '100mb' ? 3 : bufName === '10mb' ? 5 : 2000;
+      for (const chunk of CHUNKS_) {
         if (bufName === '100mb' && chunk > 16) continue;
         const input = Array(chunk).fill(data);
-        const start = now();
-        res = hash.parallel(input);
-        await Promise.resolve();
-        const diff = now() - start;
-        const num = Number(diff);
-        const SECOND = 10 ** 9;
-        const mib = data.byteLength / (1024 * 1024);
+        const num = measureMedianNs(
+          () => {
+            res = hash.parallel(input);
+          },
+          minMs,
+          maxRuns
+        );
         const perSec = Math.round((SECOND * mib * chunk) / num);
         console.log(`${perSec},${hashName},${chunk}x,${bufName}`);
       }
     }
   }
+  if (!res) throw new Error('empty benchmark');
 }
 
-main_threads();
+try {
+  await main_threads();
+} finally {
+  WP.stop();
+}

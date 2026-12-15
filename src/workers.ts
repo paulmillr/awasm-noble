@@ -128,7 +128,12 @@ export class WorkerPool {
     for (let tries = 0; ; tries++) {
       const online = this.mod._worker_online() >>> 0;
       const mask = this.workerMask();
-      if (mask !== 0 && online === mask) break;
+      const count = this.mod.workers.length;
+      let pending = 0;
+      if (typeof this.mod.registryInfo === 'function') {
+        for (let i = 1; i <= count; i++) pending += this.mod.registryInfo(i)[0];
+      }
+      if (mask !== 0 && count >= expected && online === mask && pending === 0) break;
       if (expected === 0 || (mask === 0 && tries >= 25)) break;
       await sleep(20);
     }

@@ -99,6 +99,8 @@ export type HashDef<Mod extends HashMod, Opts = undefined> = {
   shortMaxLen?: number;
   /** Whether the hash supports variable-length XOF output. */
   canXOF?: boolean;
+  /** Whether single-message hashing already parallelizes internally across threads (e.g. BLAKE3 tree). */
+  treeParallel?: boolean;
   /** Optional ASN.1 object identifier for fixed-output hash variants. */
   oid?: Uint8Array;
   /**
@@ -1146,22 +1148,50 @@ export function mkHash<Mod extends HashMod, Opts>(
       const outChecked = checkParallelOutput(opts, chunks.length, outputLen, canXOF);
       for (let i = 0; i < chunks.length; i += parallelChunks) {
         const groupLen = Math.min(parallelChunks, chunks.length - i);
-        const maxBlocks = Math.floor(BUFFER.length / (blockLen * groupLen));
-        const maxOutBlocks = Math.floor(BUFFER.length / (outBlockLen * groupLen));
+        const msgLen = chunks[i].length;
+        // Tree-parallel hashes (BLAKE3) parallelize a single large message across all cores x SIMD.
+        // For small batches of large messages, hashing each message with the full workspace avoids
+        // starving cores/SIMD and prevents tiny buffer slicing.
+        if (
+          def.treeParallel &&
+          platform === 'wasm_threads' &&
+          groupLen > 1 &&
+          ((groupLen <= 8 && msgLen >= 65536) ||
+            (groupLen <= 16 && msgLen >= 262144) ||
+            (groupLen <= 24 && msgLen >= 2 * 1024 * 1024))
+        ) {
+          for (let j = 0; j < groupLen; j++) {
+            const laneOut = { dkLen: outChecked.dkLen, out: outChecked.out[i + j], outPos: 0 };
+            let written = BUFFER.length;
+            try {
+              reset(0, 1, 0, outBlockLen, maxOutBlocks);
+              const initRes = init ? initialize(maxBlocks, opts as any, true) : undefined;
+              const blocks = initRes && initRes.blocks !== undefined ? initRes.blocks : 0;
+              processMessage(chunks[i + j], blocks);
+              const { maxWritten } = processOutput(opts as any, laneOut);
+              written = maxWritten;
+            } finally {
+              reset(0, 1, written, outBlockLen, maxOutBlocks);
+            }
+          }
+          continue;
+        }
+        const groupMaxBlocks = Math.floor(BUFFER.length / (blockLen * groupLen));
+        const groupMaxOutBlocks = Math.floor(BUFFER.length / (outBlockLen * groupLen));
         let blocks = 0;
         if (init) {
-          reset(0, groupLen, 0, outBlockLen, maxOutBlocks);
-          const i = initialize(maxBlocks, opts as any, true);
+          reset(0, groupLen, 0, outBlockLen, groupMaxOutBlocks);
+          const i = initialize(groupMaxBlocks, opts as any, true);
           if (i && i.blocks !== undefined) blocks = i.blocks;
           // Initialization may hash internally; clone its result before processing any lane.
           for (let j = 1; j < groupLen; j++) {
             copyFast(STATE_CHUNKS[j], 0, STATE_CHUNKS[0], 0, STATE_CHUNKS[0].length);
-            copyFast(BUFFER, j * maxBlocks * blockLen, BUFFER, 0, blocks * blockLen);
+            copyFast(BUFFER, j * groupMaxBlocks * blockLen, BUFFER, 0, blocks * blockLen);
           }
         }
-        processMessageParallel(chunks, i, groupLen, blocks, maxBlocks);
-        const { maxWritten } = processOutputParallel(groupLen, maxOutBlocks, outChecked, i);
-        reset(0, groupLen, maxWritten, outBlockLen, maxOutBlocks);
+        processMessageParallel(chunks, i, groupLen, blocks, groupMaxBlocks);
+        const { maxWritten } = processOutputParallel(groupLen, groupMaxOutBlocks, outChecked, i);
+        reset(0, groupLen, maxWritten, outBlockLen, groupMaxOutBlocks);
       }
       return outChecked.out;
     };

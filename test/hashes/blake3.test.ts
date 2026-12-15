@@ -19,8 +19,12 @@ for (const k in PLATFORMS) {
         const cases = [
           { n: 2, size: 1024 * 1024, opts: {} },
           { n: 3, size: 1024 * 1024, opts: {} },
+          { n: 2, size: 3 * 1024 * 1024, opts: {} },
+          { n: 3, size: 2 * 1024 * 1024, opts: {} },
+          { n: 4, size: 2 * 1024 * 1024, opts: {} },
           { n: 2, size: 1024 * 1024, opts: { key } },
           { n: 3, size: 1024 * 1024, opts: { key } },
+          { n: 2, size: 3 * 1024 * 1024, opts: { key, dkLen: 64 } },
         ];
         for (const c of cases) {
           const batch = Array.from({ length: c.n }, (_, i) =>

@@ -366,6 +366,7 @@ const base: HashDef<TYPES.BLAKE3, Blake3Opts> = /* @__PURE__ */ Object.freeze({
   outputLen: 32,
   shortMaxLen: 64,
   chunks: /* @__PURE__ */ (() => 10 * 1024 * 16)(),
+  treeParallel: true,
   canXOF: true,
   init(batchPos, _maxBlocks, mod, hash, opts = EMPTY_HASH_OPTS, last = false) {
     if (opts === EMPTY_HASH_OPTS) {

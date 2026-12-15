@@ -2021,7 +2021,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
     // processes single hash in parallel: only full chunks
     .batchFn(
       'proccessChunksSequential',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
+      { lanes: getLanes(type), perThread: HASH_PER_THREAD },
       ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
       (
         f,
@@ -2100,7 +2100,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
     // processes multiple hashes in parallel
     .batchFn(
       'proccessChunksParallel',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD, split: true },
+      { lanes: getLanes(type), perThread: 256, split: true },
       ['u32', 'u32', 'u32', 'u32', 'u32'],
       (f, lanes, batchPos, perBatch, blockPos, maxBlocks, blockLen, isLast, left) => {
         // f.print(`process parallel lanes=${lanes} batchPos`, batchPos, 'perBatch', perBatch);
@@ -2204,9 +2204,9 @@ export function genBlake3(_type: TypeName, _opts = {}) {
     )
     .fn(
       'update',
-      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
+      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
       'void',
-      (f, batchPos, batchLen, blocks, maxBlocks, blockLen, isLast, left, _padBlocks) => {
+      (f, batchPos, batchLen, blocks, maxBlocks, blockLen, isLast, left, _padBlocks, bufOff) => {
         /*
         Parallel vs Sequential:
         we got M hashes over N blocks, what to use?
@@ -2240,11 +2240,17 @@ export function genBlake3(_type: TypeName, _opts = {}) {
           u32.eqz(curStackPos), // empty stack
           u32.le(u32.add(blocks, curPos), u32.const(16)) // <=16 blocks with already processed
         );
-        const skipIdx = u32.sub(blocks, u32.const(1));
-        const tailSeq = u32.and(
-          u32.or(u32.eq(batchLen, u32.const(2)), u32.eq(batchLen, u32.const(3))),
-          u32.ge(inBlocks, u32.const(tailSeqBlocks))
-        );
+        const skipIdx = u32.add(bufOff, u32.sub(blocks, u32.const(1)));
+        const tailSeq = f.flags.threads
+          ? u32.and(
+              u32.ge(batchLen, u32.const(2)),
+              u32.le(batchLen, u32.const(16)),
+              u32.ge(inBlocks, u32.const(1024))
+            )
+          : u32.and(
+              u32.or(u32.eq(batchLen, u32.const(2)), u32.eq(batchLen, u32.const(3))),
+              u32.ge(inBlocks, u32.const(tailSeqBlocks))
+            );
         blocks = u32.select(skipLast, u32.sub(blocks, u32.const(1)), blocks);
         f.ifElse(
           tailSeq,
@@ -2259,7 +2265,8 @@ export function genBlake3(_type: TypeName, _opts = {}) {
                 blockLen,
                 isLast,
                 left,
-                _padBlocks
+                _padBlocks,
+                bufOff
               );
               return [];
             });
@@ -2275,7 +2282,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
                   batchPos, // batchPos
                   batchLen, // batchLen
                   blocks, // ->per Batch
-                  u32.const(0), // blockPos?
+                  bufOff, // blockPos
                   maxBlocks,
                   blockLen,
                   u32.and(isLast, u32.eqz(skipLast)),
@@ -2290,7 +2297,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
                   u32.ne(curPos, u32.const(0)),
                   u32.ne(prefix, u32.const(0))
                 );
-                let blocksProcessed = u32.const(0);
+                let blocksProcessed = bufOff;
                 f.ifElse(processPrefix, [], () => {
                   f.functions.proccessChunksParallel.call(
                     batchPos, // batchPos
@@ -2550,13 +2557,14 @@ export function genBlake3(_type: TypeName, _opts = {}) {
       'processBlocks',
       ['u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
       'void',
-      (f, pos, count, blocks, max, blockLen, last, left, pad, _bufOff) => {
+      (f, pos, count, blocks, max, blockLen, last, left, pad, bufOff) => {
         const T = f.types.u32,
           one = T.const(1);
         const state = f.memory.state[pos],
           len = T.sub(T.mul(blocks, blockLen), left);
         const eligible = T.and(
           T.eqz(pos),
+          T.eqz(bufOff),
           T.eq(count, one),
           T.eq(state.flags.get(), one),
           last,
@@ -2570,7 +2578,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
             f.functions.single.call(len);
           },
           () => {
-            f.functions.update.call(pos, count, blocks, max, blockLen, last, left, pad);
+            f.functions.update.call(pos, count, blocks, max, blockLen, last, left, pad, bufOff);
           }
         );
       }
@@ -2595,9 +2603,12 @@ export function genBlake3(_type: TypeName, _opts = {}) {
           );
           return u32.const(0);
         }
-        // Only offload multi-lane non-final parallel batches (avoiding tailSeq for count 2..3).
+        // Only offload multi-lane non-final parallel batches that bypass tailSeq (intra-message tree).
         const canSplit = u32.and(
-          u32.ge(count, u32.const(4)),
+          u32.or(
+            u32.gt(count, u32.const(16)),
+            u32.and(u32.ge(count, u32.const(4)), u32.lt(blocks, u32.const(1024)))
+          ),
           u32.eqz(last),
           u32.ne(blocks, u32.const(0))
         );
