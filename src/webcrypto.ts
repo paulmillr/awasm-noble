@@ -322,7 +322,15 @@ export const hmac: {
       const wkey = await backend.importKey(
         'raw',
         key as BufferSource,
-        { __proto__: null, name: 'HMAC', hash: webHash } as HmacImportParams,
+        // Explicit own `length`: Node 22 normalizes params into a plain object and would
+        // otherwise read an inherited (possibly polluted) Object.prototype.length.
+        // Empty keys are rejected by WebCrypto anyway, so only set it for non-empty keys.
+        {
+          __proto__: null,
+          name: 'HMAC',
+          hash: webHash,
+          ...(key.length ? { length: key.length * 8 } : {}),
+        } as HmacImportParams,
         false,
         ['sign']
       );
