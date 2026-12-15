@@ -397,52 +397,6 @@ const genArx = (type: TypeName, opts: { rounds: number }, cfg: ArxCfg) => {
   return mod;
 };
 
-export const genSalsa = (type: TypeName, opts: { rounds: number }) => {
-  return genArx(type, opts, {
-    name: 'salsa',
-    nonceWords: 2,
-    initState: (f, lanes, k, n) => {
-      const T = f.getType('u32', lanes);
-      const { u32 } = f.types;
-      const s = f.memory.state.sigma.get();
-      // Initial state of Salsa:
-      // "expa" Key     Key     Key
-      // Key    "nd 3"  Nonce   Nonce
-      // Pos.   Pos.    "2-by"  Key
-      // Key    Key     Key     "te k"
-      return [
-        s[0],
-        ...k.slice(0, 4),
-        s[1],
-        n[0],
-        n[1],
-        u32.const(0),
-        u32.const(0),
-        s[2],
-        ...k.slice(4, 8),
-        s[3],
-      ].map((i) => T.fromN('u32', i));
-    },
-    applyCounter: (cur, cnt32) => {
-      for (let i = 0; i < cnt32.length; i++) cur[8 + i] = cnt32[i];
-    },
-    core: (f, lanes, state, r) => salsaCore(f, lanes, state, r, true),
-    derive: {
-      nonceWords: 4,
-      initState: (f, lanes, k, n) => {
-        const T = f.getType('u32', lanes);
-        const s = f.memory.state.sigma.get();
-        return [s[0], ...k.slice(0, 4), s[1], ...n, s[2], ...k.slice(4, 8), s[3]].map((i) =>
-          T.fromN('u32', i)
-        );
-      },
-      core: (f, lanes, state, r) => salsaCore(f, lanes, state, r, false),
-      // HSalsa20 derives the XSalsa20 subkey from words 0, 5, 10, 15 and 6..9 after the rounds.
-      outIdx: [0, 5, 10, 15, 6, 7, 8, 9],
-    },
-  });
-};
-
 export const genChacha = (type: TypeName, opts: { rounds: number }) => {
   return genArx(type, opts, {
     name: 'chacha',

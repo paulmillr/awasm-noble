@@ -15,16 +15,27 @@ const { test: hmac } = await import('./noble-hashes/test/hmac.test.ts');
 const { test: kdf } = await import('./noble-hashes/test/kdf.test.ts');
 const { test: info } = await import('./noble-hashes/test/info.test.ts');
 const { test: argon2 } = await import('./noble-hashes/test/argon2.test.ts');
+const SKIP_DESCRIBES = (name: string) => name === 'blake256' || name === 'blake512';
+const SKIP_TESTS = new Set([
+  // This mixes message checks with noble's stricter options-object policy.
+  // Keep the full message contract below; awasm option handling stays unchanged.
+  'throw on wrong argument type',
+  // awasm has no noble-specific 2^29-byte cap or direct typed-array traversal.
+  // blake3.test.ts checks the awasm one-shot and streaming paths independently.
+  'BLAKE3 checks output lengths before allocating',
+  'one-shot fast path',
+  // Dropped Blake1 hashes in awasm-noble (tested in @noble/hashes only):
+  'Blake1 vectors',
+  'blake1-256 salt',
+  'Blake1 salted family and padding-boundary vectors',
+]);
 const BT = {
-  describe,
+  describe: (name: string, fn: () => void) => {
+    if (SKIP_DESCRIBES(name)) return;
+    describe(name, fn);
+  },
   it: Object.assign((name: string, fn: () => unknown) => {
-    // This mixes message checks with noble's stricter options-object policy.
-    // Keep the full message contract below; awasm option handling stays unchanged.
-    if (name === 'throw on wrong argument type') return it.skip(name, fn);
-    // awasm has no noble-specific 2^29-byte cap or direct typed-array traversal.
-    // blake3.test.ts checks the awasm one-shot and streaming paths independently.
-    if (name === 'BLAKE3 checks output lengths before allocating' || name === 'one-shot fast path')
-      return it.skip(name, fn);
+    if (SKIP_TESTS.has(name)) return it.skip(name, fn);
     return it(name, fn);
   }, it),
 };

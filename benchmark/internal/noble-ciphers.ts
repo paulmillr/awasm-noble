@@ -28,7 +28,6 @@ async function main() {
   const key = buf(32);
   const key64 = buf(64);
   const nonce = buf(12);
-  const nonce8 = buf(8);
   const nonce16 = buf(16);
   const nonce24 = buf(24);
   for (const [platform, libs] of Object.entries({ wasm, js })) {
@@ -40,8 +39,6 @@ async function main() {
       gcm,
       gcmsiv,
       aessiv,
-      salsa20,
-      xsalsa20,
       chacha20,
       xchacha20,
       ecb,
@@ -62,8 +59,6 @@ async function main() {
       await mark('aes-siv-512', () => aessiv(key64, nonce, nonce16, nonce24).encrypt(buf), opts);
 
       console.log('# Unauthenticated encryption');
-      await mark('salsa20', () => salsa20(key, nonce8).encrypt(buf), opts);
-      await mark('xsalsa20', () => xsalsa20(key, nonce24).encrypt(buf), opts);
       await mark('chacha20', () => chacha20(key, nonce).encrypt(buf), opts);
       await mark('xchacha20', () => xchacha20(key, nonce24).encrypt(buf), opts);
       await mark('aes-ecb-256', () => ecb(key).encrypt(buf), opts);

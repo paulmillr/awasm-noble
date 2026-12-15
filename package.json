@@ -57,7 +57,7 @@
     "pbkdf2",
     "scrypt",
     "sha256",
-    "salsa20",
+    "salsa",
     "chacha",
     "aes",
     "keccak",

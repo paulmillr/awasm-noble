@@ -26,7 +26,7 @@ const targetTypeImports = () =>
   [
     `import type { OutputOpts, HashParallelOpts, HashStreamInput, HashStreamOpts, HashStream, HashDef, HashInstance } from '../../hashes-abstract.ts';`,
     `import type { Asyncify, KDFInput } from '../../utils.ts';`,
-    `import type { BlakeOpts, Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
+    `import type { Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
     `import type { Cipher, CipherDef, CipherFactory } from '../../ciphers-abstract.ts';`,
     `import type { KDF, ScryptOpts, ArgonOpts } from '../../kdf.ts';`,
   ].join('\n');
@@ -34,14 +34,12 @@ const targetTypeExports = () =>
   [
     `export type { OutputOpts, HashParallelOpts, HashStreamInput, HashStreamOpts, HashStream, HashDef, HashInstance };`,
     `export type { Asyncify, KDFInput };`,
-    `export type { BlakeOpts, Blake2Opts, Blake3Opts };`,
+    `export type { Blake2Opts, Blake3Opts };`,
     `export type { Cipher, CipherDef, CipherFactory };`,
     `export type { KDF, ScryptOpts, ArgonOpts };`,
   ].join('\n');
-const HASH_BLAKE1 = new Set(['blake224', 'blake256', 'blake384', 'blake512']);
 const hashType = (name: string) => {
   const wrap = (opts: string) => `HashInstance<${opts}>`;
-  if (HASH_BLAKE1.has(name)) return wrap('BlakeOpts');
   if (name === 'blake2s' || name === 'blake2b') return wrap('Blake2Opts');
   if (name === 'blake3') return wrap('Blake3Opts');
   return wrap('undefined');
@@ -111,15 +109,11 @@ See [RFC 5297](https://datatracker.ietf.org/doc/html/rfc5297.html).`,
   argon2d: ' argon2d GPU-resistant version.',
   argon2i: ' argon2i side-channel-resistant version.',
   argon2id: ' argon2id, combining i+d, the most popular version from RFC 9106',
-  blake224: ' blake1-224 hash function',
-  blake256: ' blake1-256 hash function',
   blake2b: `Blake2b hash function. 64-bit.
 1.5x slower than blake2s in JS.`,
   blake2s: `Blake2s hash function. Focuses on 8-bit to 32-bit platforms.
 1.5x faster than blake2b in JS.`,
   blake3: 'BLAKE3 hash function. Can be used as MAC and KDF.',
-  blake384: ' blake1-384 hash function',
-  blake512: ' blake1-512 hash function',
   cbc: `**CBC** (Cipher Block Chaining): Each plaintext block is XORed with the
 previous block of ciphertext before encryption.
 Hard to use: requires proper padding and an IV. Unauthenticated: needs MAC.`,
@@ -160,8 +154,6 @@ MD5 architecture is similar to SHA1, with some differences:
   ripemd160: `RIPEMD-160 - a legacy hash function from 1990s.
 * https://homes.esat.kuleuven.be/~bosselae/ripemd160.html
 * https://homes.esat.kuleuven.be/~bosselae/ripemd160/pdf/AB-9601/AB-9601.pdf`,
-  salsa20: `Salsa20 from original paper. 12-byte nonce.
-With smaller nonce, it's not safe to make it random (CSPRNG), due to collision chance.`,
   scrypt: ' Scrypt KDF',
   sha1: ' SHA1 (RFC 3174) legacy hash function. It was cryptographically broken.',
   sha224: ' SHA2-224 hash function from RFC 4634',
@@ -191,8 +183,6 @@ See [IRTF draft](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha).
 
 Can be safely used with random nonces (CSPRNG).
 See [IRTF draft](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha).`,
-  xsalsa20:
-    " xsalsa20 eXtended-nonce salsa. With 24-byte nonce, it's safe to make it random (CSPRNG).",
   xsalsa20poly1305: `xsalsa20-poly1305 eXtended-nonce (24 bytes) salsa.
 With 24-byte nonce, it's safe to make it random (CSPRNG).
 Also known as \`secretbox\` from libsodium / nacl.`,
@@ -246,26 +236,6 @@ const DOC_TAGS = {
   ],
 } as const;
 const DOC_TAGS_BY_NAME: Record<string, string[]> = {
-  blake224: [
-    '@param msg - message to hash.',
-    '@param opts - optional {@link OutputOpts} and {@link BlakeOpts} hash configuration.',
-    '@returns Hash output bytes.',
-  ],
-  blake256: [
-    '@param msg - message to hash.',
-    '@param opts - optional {@link OutputOpts} and {@link BlakeOpts} hash configuration.',
-    '@returns Hash output bytes.',
-  ],
-  blake384: [
-    '@param msg - message to hash.',
-    '@param opts - optional {@link OutputOpts} and {@link BlakeOpts} hash configuration.',
-    '@returns Hash output bytes.',
-  ],
-  blake512: [
-    '@param msg - message to hash.',
-    '@param opts - optional {@link OutputOpts} and {@link BlakeOpts} hash configuration.',
-    '@returns Hash output bytes.',
-  ],
   blake2s: [
     '@param msg - message to hash.',
     '@param opts - optional {@link OutputOpts} and {@link Blake2Opts} hash configuration.',
@@ -317,14 +287,6 @@ const DOC_EXAMPLES: Record<string, string[]> = {
     'gcmsiv(new Uint8Array(16), new Uint8Array(12));',
   ],
   aessiv: ["import { aessiv } from '@awasm/noble';", 'aessiv(new Uint8Array(32));'],
-  salsa20: [
-    "import { salsa20 } from '@awasm/noble';",
-    'salsa20(new Uint8Array(32), new Uint8Array(8));',
-  ],
-  xsalsa20: [
-    "import { xsalsa20 } from '@awasm/noble';",
-    'xsalsa20(new Uint8Array(32), new Uint8Array(24));',
-  ],
   chacha20: [
     "import { chacha20 } from '@awasm/noble';",
     'chacha20(new Uint8Array(32), new Uint8Array(12));',

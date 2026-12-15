@@ -43,7 +43,6 @@ describe('threads poison (wasm vs wasm_threads)', () => {
   checkSame('aes-cfb (1MB)', (lib) => lib.cfb(buf(32), buf(16)));
   checkSame('aes-gcm (1MB)', (lib) => lib.gcm(buf(32), buf(12)));
   checkSame('aes-gcm-siv (1MB)', (lib) => lib.gcmsiv(buf(32), buf(12), buf(0)));
-  checkSame('xsalsa20 (1MB)', (lib) => lib.xsalsa20(buf(32), buf(24)));
   checkSame('xchacha20 (1MB)', (lib) => lib.xchacha20(buf(32), buf(24)));
   checkSame('xsalsa20poly1305 (1MB)', (lib) => lib.xsalsa20poly1305(buf(32), buf(24)));
   checkSame('xchacha20poly1305 (1MB)', (lib) => lib.xchacha20poly1305(buf(32), buf(24)));

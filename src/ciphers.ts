@@ -134,23 +134,6 @@ const arxBase = (cfg: ArxInit): CipherDef<any> => ({
   },
 });
 
-export const salsa20: CipherDef<TYPES.SALSA20> = /* @__PURE__ */ (() =>
-  Object.freeze({
-    .../* @__PURE__ */ arxBase({ allowShortKeys: true, counterLength: 8, counterRight: true }),
-    nonceLength: 8,
-  }))();
-
-export const xsalsa20: CipherDef<TYPES.SALSA20> = /* @__PURE__ */ (() =>
-  Object.freeze({
-    .../* @__PURE__ */ arxBase({
-      allowShortKeys: true,
-      counterLength: 8,
-      counterRight: true,
-      extendNonce: true,
-    }),
-    nonceLength: 24,
-  }))();
-
 export const chacha20: CipherDef<TYPES.CHACHA20> = /* @__PURE__ */ (() =>
   Object.freeze({
     .../* @__PURE__ */ arxBase({ allowShortKeys: false, counterLength: 4, counterRight: false }),
@@ -514,14 +497,12 @@ export const aessiv: CipherDef<TYPES.AES_SIV> = {
 // prettier-ignore
 const defs = {
   ctr, cbc, ofb, cfb, ecb, gcm, gcmsiv, aessiv, // AES
-  salsa20, xsalsa20, chacha20, xchacha20, // ARX
+  chacha20, xchacha20, // ARX
   chacha20poly1305, xchacha20poly1305, xsalsa20poly1305 // ARX AED
 } as const satisfies Record<string, CipherDef<any>>;
 
 // Map each name to module
 const MOD_OF = {
-  salsa20: 'salsa20',
-  xsalsa20: 'salsa20',
   chacha20: 'chacha20',
   xchacha20: 'chacha20',
   chacha20poly1305: 'chacha_poly1305',

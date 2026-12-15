@@ -36,8 +36,7 @@ Auditable WASM implementation of cryptographic hashes & ciphers.
 ```ts
 import { sha224, sha256, sha384, sha512, sha512_224, sha512_256 } from '@awasm/noble';
 import { md5, ripemd160, sha1 } from '@awasm/noble';
-import { blake224, blake256, blake384, blake512,
-         blake2b, blake2s, blake3 } from '@awasm/noble';
+import { blake2b, blake2s, blake3 } from '@awasm/noble';
 import { keccak_224, keccak_256, keccak_384, keccak_512,
   sha3_224, sha3_256, sha3_384, sha3_512,
   shake128, shake128_32, shake256, shake256_64 } from '@awasm/noble';
@@ -48,7 +47,7 @@ import { hkdf } from '@awasm/noble/hkdf.js';
 import {
   chacha20poly1305, xchacha20poly1305, xsalsa20poly1305, gcm, gcmsiv,
   aessiv, ctr, cbc, cfb, ofb, ecb,
-  chacha20, xchacha20, salsa20, xsalsa20,
+  chacha20, xchacha20,
 } from '@awasm/noble';
 
 blake3(new Uint8Array([0xca, 0xfe]));
@@ -430,12 +429,12 @@ Contribution is easy!
 
 Async methods are named as `hash.async`, not `hashAsync`.
 Some functionality is not available in awasm-noble. Use noble packages for:
-keccakprg, rngAesCtr, rngChacha, kmac, cshake, turboshake, kt128, ff1,
-aeskw, aeskwp, chacha8, chacha12, chacha20orig, secretbox, cmac, ghash, polyval, poly1305.
+keccakprg, rngAesCtr, rngChacha, kmac, cshake, turboshake, kt128, ff1, blake1,
+aeskw, aeskwp, chacha8, chacha12, chacha20orig, salsa20, xsalsa20, secretbox, cmac, ghash, polyval, poly1305.
 
-- raw xor stream ciphers (chacha20/salsa20) use same object API as other ciphers: `cipher(key, nonce).encrypt/decrypt`.
+- raw xor stream ciphers (chacha20/xchacha20) use same object API as other ciphers: `cipher(key, nonce).encrypt/decrypt`.
   - in noble-ciphers they had separate xor-stream style API, while `ctr` had `encrypt/decrypt`, which was inconsistent
-  - `@awasm/noble` keeps one shape for ctr/chacha/salsa to make switching modes simpler
+  - `@awasm/noble` keeps one shape for ctr/chacha to make switching modes simpler
 - `ofb` is available in `@awasm/noble`, and is not present in noble-ciphers exports.
 - ciphers do not currently expose hash-like `.parallel(...)` API.
   - instead, `wasm_threads` backend uses internal block batching/threading where mode allows it

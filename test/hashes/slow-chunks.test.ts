@@ -129,18 +129,6 @@ describe('Hashes', () => {
           }
         });
       }
-      if (['blake256', 'blake224'].includes(k)) {
-        should('blake256 specific', () => {
-          const salts = [new Uint8Array(16).fill(1), seqU8(16), randomBytes(16)];
-          for (const s of salts) {
-            const opts = { salt: s };
-            for (const b of BUFS) {
-              const exp = noble(b, opts);
-              for (const ver of versions) deepStrictEqual(ver(b, opts), exp);
-            }
-          }
-        });
-      }
       if (k === 'blake2s') {
         should('blake2s specific', () => {
           const salts = [new Uint8Array(8).fill(1), seqU8(8), randomBytes(8)];

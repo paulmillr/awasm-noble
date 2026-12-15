@@ -1,6 +1,6 @@
 /**
  * Core hash functions logic.
- * Contains SHA1, SHA2, SHA3, BLAKE1, BLAKE2, BLAKE3, RIPEMD, MD5.
+ * Contains SHA1, SHA2, SHA3, BLAKE2, BLAKE3, RIPEMD, MD5.
  * The file is not used in end-user code. Instead, it's used by awasm-compiler
  * to generate different build targets (wasm, wasm_threads, js, runtime).
  * @module
@@ -104,14 +104,12 @@ function padCounter<T extends UnsignedType>(
         'padding',
         ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
         'u32',
-        (f, batchPos, take, maxBlocks, left, blockLen, suffix) => {
+        (f, batchPos, take, maxBlocks, left, blockLen, _suffix) => {
           const { u32, u64 } = f.types;
           const { counter } = f.memory.state[batchPos];
           const buffer = f.memory.buffer.reshape(batchPos, maxBlocks, perInput)[batchPos];
           buffer.as8().range(take, blockLen).fill(0, u32.add(left, blockLen));
           // input[msgLen] ^= 0x80 (either last of current block or next block)
-          // NOTE: suffix is const here; only sha3 and blake1 differ.
-          // For blake1 the suffix is lengthFlag.
           buffer.as8()[take].mut.xor(u32.const(0x80));
           const fits = u32.ge(left, u32.const(counterLen + 1)); // 1 is suffix here
           const paddingBlocks = u32.select(fits, u32.const(0), u32.const(1)); // fits ? 0 : 1
@@ -120,9 +118,6 @@ function padCounter<T extends UnsignedType>(
           let bitLen = u64.mul(total, u64.const(_8n));
           if (!isLE) bitLen = u64.swapEndianness(bitLen);
           buffer.as8()[u32.sub(endOfBlock, u32.const(8))].write('u64', bitLen);
-          // optional counter flag
-          const counterFlagPos = u32.sub(endOfBlock, u32.const(counterLen + 1));
-          buffer.as8()[counterFlagPos].mut.xor(suffix);
           return paddingBlocks;
         }
       );
@@ -871,12 +866,9 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
         const items = u32.div(blockLen, u32.const(8)); // how many u64 items in block?
         const buffer = f.memory.buffer.reshape(batchPos, maxBlocks, items)[batchPos];
         // FIPS 202 Keccak[c] uses pad10*1 after the domain suffix only; unlike the
-        // SHA/MD/Blake1 builders, there is no encoded message-length word in the final block here.
+        // SHA/MD builders, there is no encoded message-length word in the final block here.
         buffer.as8().range(take, blockLen).fill(0, u32.add(left, blockLen)); // left + blockLen?
-        // input[msgLen] ^= 0x80 (either last of current block or next block)
-        // NOTE: suffix is const here, only sha3 and blake1 have different suffix.
-        // For blake1 suffix is lengthFlag!
-        // xorByte(T, 'buffer', take, suffix);
+        // input[msgLen] ^= suffix (either last of current block or next block)
         buffer.as8()[take].mut.xor(suffix);
         // if msb + left==1 -> add padding block
         const noMSB = u32.eqz(u32.and(suffix, u32.const(0x80)));
@@ -1377,10 +1369,9 @@ function blakeFn<N extends UnsignedType, G = unknown>(
   shifts: number[],
   sigma: Uint8Array,
   V: Val<N, G>[],
-  MSG: Val<N, G>[],
-  TBL?: Val<N, G>[]
+  MSG: Val<N, G>[]
 ) {
-  const word = (idx: number) => (TBL ? T.xor(MSG[sigma[idx]], TBL[idx]) : MSG[sigma[idx]]);
+  const word = (idx: number) => MSG[sigma[idx]];
   // 4-way stage-interleaved G executes all 4 independent columns (or diagonals) step-by-step for ILP.
   const G4 = (cols: readonly [number, number, number, number][], j: number) => {
     const a = cols.map(([ai]) => V[ai]);
@@ -1424,7 +1415,7 @@ function blakeFn<N extends UnsignedType, G = unknown>(
 
 const B3_PERM = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8] as const;
 
-// Rolled 1-round BLAKE1/2 helper reading MSG[sigma[r][k]] directly from buffer memory (for compact SIMD/scalar loops).
+// Rolled 1-round BLAKE2 helper reading MSG[sigma[r][k]] directly from buffer memory (for compact SIMD/scalar loops).
 function blakeRolledRound<N extends UnsignedType, G = unknown>(
   f: Pick<Scope, 'types'>,
   T: GetOps<N, G> & OpsFnForType<UnsignedType, Val<N, G>, Shift, Val<MaskType<N>, G>>,
@@ -1432,20 +1423,13 @@ function blakeRolledRound<N extends UnsignedType, G = unknown>(
   V: Val<N, G>[],
   rowBase: Val<'u32'>,
   sigmaMem: any,
-  msgMem: any,
-  cMem?: any,
-  splatC?: (v: any) => Val<N, G>
+  msgMem: any
 ) {
   const { u32 } = f.types;
   const loadWord = (off: number) => {
     const idx = off === 0 ? rowBase : u32.add(rowBase, u32.const(off));
     const s = sigmaMem[idx].get();
-    const m = msgMem[s].get();
-    if (!cMem) return m;
-    const altIdx = u32.add(rowBase, u32.const(off ^ 1));
-    const sAlt = sigmaMem[altIdx].get();
-    const cRaw = cMem[sAlt].get();
-    return T.xor(m, splatC ? splatC(cRaw) : cRaw);
+    return msgMem[s].get();
   };
   const G4 = (cols: readonly [number, number, number, number][], j: number) => {
     const a = cols.map(([ai]) => V[ai]);
@@ -1483,142 +1467,6 @@ function blakeRolledRound<N extends UnsignedType, G = unknown>(
   G4(COLS, 0);
   G4(DIAGS, 8);
   return V;
-}
-
-export function genBlake1<T extends UnsignedType>(
-  type: T,
-  opts: { rounds: number; shifts: number[]; tbl: any[]; constants: any[] }
-) {
-  const { rounds, shifts, tbl, constants: ccc } = opts;
-  const counterLen = type.startsWith('u32') ? 8 : 16;
-  const memType = toGeneric<UnsignedType, T>(type);
-  // Extract the 16 unique round constants C[0..15] from round-0 tbl (tbl[i] === C[i ^ 1]).
-  const c16 = Array.from({ length: 16 }, (_, i) => tbl[i ^ 1]);
-  const mod = new Module('blake1')
-    .mem('constants', struct({ sigma: array('u32', {}, 160), c: array(memType, {}, 16) }))
-    .batchMem(
-      'state',
-      struct({
-        counter: 'u64',
-        state: array(memType, {}, 8),
-        salt: array(memType, { swapEndianness: true }, 4),
-      })
-    )
-    .mem('buffer', array(memType, { swapEndianness: true }, CHUNKS, 16))
-    .use(padCounter(type, counterLen, 16, 8, false))
-    .fn('_initBlake1K', [], 'void', (f) => {
-      if (!f.flags.native64bit) return;
-      const { u32 } = f.types;
-      const T1 = f.getTypeGeneric<UnsignedType, T>(type, 1);
-      // BSIGMA[1] === 1 !== 0 serves as the lazy-init sentinel.
-      const s1 = f.flags.threads
-        ? (f.memory.constants.sigma[1] as any).atomics.load()
-        : f.memory.constants.sigma[1].get();
-      f.ifElse(u32.eqz(s1), [], () => {
-        for (let i = 0; i < 16; i++) f.memory.constants.c[i].set(T1.const(c16[i]));
-        for (let i = 0; i < 160; i++) {
-          if (i !== 1) f.memory.constants.sigma[i].set(u32.const(constants.BSIGMA[i]));
-        }
-        if (f.flags.threads) (f.memory.constants.sigma[1] as any).atomics.store(u32.const(1));
-        else f.memory.constants.sigma[1].set(u32.const(1));
-      });
-    })
-    .fn(
-      'reset',
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      'void',
-      (f, batchPos, batchLen, maxWritten, blockLen, maxBlocks) => {
-        f.memory.state.range(batchPos, batchLen).as8().zero();
-        f.functions.resetBuffer.call(batchPos, batchLen, maxWritten, blockLen, maxBlocks);
-      }
-    )
-    .batchFn(
-      'processBlocks',
-      {
-        lanes: getLanes(type),
-        perThread: HASH_PER_THREAD,
-        simdPrefer: type !== 'u64',
-        split: true,
-      },
-      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, lanes, batchPos, perBatch, maxBlocks, blockLen, isLast, left, padBlocks, bufOff) => {
-        const blocks = perBatch;
-        const { u32 } = f.types;
-        const u64 = f.getType('u64', lanes);
-        const T = f.getTypeGeneric<UnsignedType, T>(type, lanes);
-        const { state, counter, salt: saltMem } = f.memory.state.lanes(lanes)[batchPos];
-        const buffer = f.memory.buffer.reshape(batchPos, maxBlocks, 16).lanes(lanes)[batchPos];
-        if (f.flags.native64bit) f.functions._initBlake1K.call();
-        let V = state.get();
-        const salt = saltMem.get();
-        let cnt = counter.get();
-        [cnt, V] = f.doN1([cnt, V], blocks, (chunkPos, cnt, V) => {
-          const chunkIsLast = u32.and(
-            isLast,
-            u32.eq(chunkPos, u32.sub(blocks, u32.add(u32.const(1), padBlocks)))
-          );
-          const chunkIsPad = u32.and(
-            isLast,
-            u32.ne(padBlocks, u32.const(0)),
-            u32.eq(chunkPos, u32.sub(blocks, u32.const(1)))
-          );
-          const curLen = u32.select(chunkIsLast, u32.sub(blockLen, left), blockLen);
-          const x = u64.fromN('u32', curLen);
-          cnt = u64.add(cnt, x);
-
-          for (let i = 0; i < 8; i++) V[8 + i] = T.const(ccc[i]);
-          const internalLength = u64.select(chunkIsPad, u64.const(0), u64.mul(cnt, u64.const(8)));
-          const L = T.from(u64.name, internalLength);
-          V[12] = T.xor(V[12], L[0]);
-          V[13] = T.xor(V[13], L[0]);
-          if (L.length === 2) {
-            V[14] = T.xor(V[14], L[1]);
-            V[15] = T.xor(V[15], L[1]);
-          }
-          for (let i = 0; i < salt.length; i++) V[8 + i] = T.xor(V[8 + i], salt[i]);
-          const prev = [...V];
-          const bIdx = u32.add(bufOff, chunkPos);
-          if (f.flags.native64bit) {
-            const msgBuf = buffer[bIdx];
-            const splatC = lanes > 1 ? (v: any) => (T as any).splat(v) : undefined;
-            [V] = f.doN([V], rounds, (r, curV) => {
-              const rMod = u32.select(u32.ge(r, u32.const(10)), u32.sub(r, u32.const(10)), r);
-              return [
-                blakeRolledRound(
-                  f,
-                  T as any,
-                  shifts,
-                  [...curV],
-                  u32.shl(rMod, 4),
-                  f.memory.constants.sigma,
-                  msgBuf,
-                  f.memory.constants.c,
-                  splatC
-                ),
-              ];
-            });
-            // Zero consumed message block to preserve CHECK_ZEROIZE invariant.
-            const zeroW = T.const(0);
-            f.doN([], 16, (k) => {
-              msgBuf[k].set(zeroW);
-              return [];
-            });
-          } else {
-            const MSG = readMSG(f, buffer[bIdx]);
-            const TBL = tbl.map((i) => T.const(i));
-            V = blakeFn(T, rounds, shifts, constants.BSIGMA, V, MSG, TBL);
-          }
-          for (let i = 0; i < 8; i++) V[i] = T.xor(prev[i], V[i], V[8 + i]);
-          for (let i = 0; i < 8; i++) V[i] = T.xor(V[i], salt[i % salt.length]);
-
-          return [cnt, V.slice(0, 8)];
-        });
-        counter.set(cnt);
-        state.set(V);
-      }
-    )
-    .use(digestFn());
-  return mod;
 }
 
 export function genBlake2<T extends UnsignedType>(

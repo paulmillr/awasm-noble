@@ -247,73 +247,6 @@ export const md5: HashDef<TYPES.MD5> = /* @__PURE__ */ Object.freeze({
   },
 });
 
-/** Blake1 options. Basically just "salt" */
-export type BlakeOpts = {
-  /** Optional salt bytes mixed into the Blake1 initialization state. */
-  salt?: Uint8Array;
-};
-
-function blake1Salt(batchPos: number, mod: TYPES.BLAKE256, opts: BlakeOpts) {
-  if (opts.salt !== undefined) {
-    const slt = opts.salt;
-    const salt_chunks = mod.segments['state.salt_chunks'];
-    abytes(slt, salt_chunks[batchPos].length, 'salt');
-    salt_chunks[batchPos].set(slt);
-  }
-}
-
-export const blake256: HashDef<TYPES.BLAKE256, BlakeOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 64,
-  outputLen: 32,
-  // SHA-3 proposal BLAKE v1.2 §2.1.1 / §2.1.3:
-  // BLAKE-32 starts from the SHA-256 IV, and the 256-bit variant
-  // keeps the pre-length padding bit set to 1, so this wrapper uses suffix 0x01.
-  suffix: 0b0000_0001,
-  init: (batchPos, _maxBlocks, mod, _, opts = {}) => {
-    mod.segments['state.state_chunks'][batchPos].set(constants.SHA256_IV_U8);
-    blake1Salt(batchPos, mod, opts);
-  },
-});
-export const blake224: HashDef<TYPES.BLAKE256, BlakeOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 64,
-  outputLen: 28,
-  // SHA-3 proposal BLAKE v1.2 §2.3:
-  // BLAKE-28 reuses the BLAKE-32 core with the SHA-224 IV, replaces the
-  // pre-length padding bit with 0, and truncates the public digest to 224 bits, so this
-  // wrapper keeps 32-byte backend output blocks and leaves suffix at the default 0.
-  outputBlockLen: 32,
-  init: (batchPos, _maxBlocks, mod, _, opts = {}) => {
-    mod.segments['state.state_chunks'][batchPos].set(constants.SHA224_IV_U8);
-    blake1Salt(batchPos, mod, opts);
-  },
-});
-export const blake384: HashDef<TYPES.BLAKE512, BlakeOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 128,
-  outputLen: 48,
-  // SHA-3 proposal BLAKE v1.2 §2.4:
-  // BLAKE-48 reuses the BLAKE-64 core with the SHA-384 IV, replaces the
-  // pre-length padding bit with 0, and truncates the public digest to 384 bits, so this
-  // wrapper keeps 64-byte backend output blocks and leaves suffix at the default 0.
-  outputBlockLen: 64,
-  init: (batchPos, _maxBlocks, mod, _, opts = {}) => {
-    mod.segments['state.state_chunks'][batchPos].set(constants.SHA384_IV_U8);
-    blake1Salt(batchPos, mod, opts);
-  },
-});
-export const blake512: HashDef<TYPES.BLAKE512, BlakeOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 128,
-  outputLen: 64,
-  // SHA-3 proposal BLAKE v1.2 §2.2.1 / §2.2.3:
-  // BLAKE-64 starts from the SHA-512 IV, and the 512-bit variant
-  // keeps the pre-length padding bit set to 1, so this wrapper uses suffix 0x01 and falls
-  // back to 64-byte output blocks.
-  suffix: 0b0000_0001,
-  init: (batchPos, _maxBlocks, mod, _, opts = {}) => {
-    mod.segments['state.state_chunks'][batchPos].set(constants.SHA512_IV_U8);
-    blake1Salt(batchPos, mod, opts);
-  },
-});
-
 /**
  * Blake2 hash options.
  * dkLen is output length. key is used in MAC mode. salt is used in KDF mode.
@@ -505,7 +438,7 @@ const defs = {
   shake128, shake256, shake128_32, shake256_64, // shake
   sha224, sha256, sha384, sha512, sha512_224, sha512_256, // sha2
   sha1, ripemd160, md5, // legacy
-  blake224, blake256, blake384, blake512, blake2s, blake2b, blake3, // blake
+  blake2s, blake2b, blake3, // blake
 } as const;
 
 // Map each name to module
@@ -536,11 +469,7 @@ const MOD_OF = {
   sha1: 'sha1',
   ripemd160: 'ripemd160',
   md5: 'md5',
-  // blake1/2/3
-  blake224: 'blake256',
-  blake256: 'blake256',
-  blake384: 'blake512',
-  blake512: 'blake512',
+  // blake2/3
   blake2s: 'blake2s',
   blake2b: 'blake2b',
   blake3: 'blake3',

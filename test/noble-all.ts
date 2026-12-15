@@ -1,5 +1,4 @@
 // Hashes
-import * as nobleBlake1 from '@noble/hashes/blake1.js';
 import * as nobleBlake2 from '@noble/hashes/blake2.js';
 import * as nobleBlake3 from '@noble/hashes/blake3.js';
 import * as nobleLegacy from '@noble/hashes/legacy.js';
@@ -25,10 +24,6 @@ const xorCipher = (fn) => (key: Uint8Array, nonce: Uint8Array, counter?: number)
 
 export const NOBLE = {
   // Hashes
-  blake224: nobleBlake1.blake224,
-  blake256: nobleBlake1.blake256,
-  blake384: nobleBlake1.blake384,
-  blake512: nobleBlake1.blake512,
   blake2s: nobleBlake2.blake2s,
   blake2b: nobleBlake2.blake2b,
   blake3: nobleBlake3.blake3,
@@ -54,8 +49,6 @@ export const NOBLE = {
   shake128_32: nobleSha3.shake128_32,
   shake256_64: nobleSha3.shake256_64,
   // Ciphers/ARX
-  salsa20: xorCipher(nobleSalsa.salsa20),
-  xsalsa20: xorCipher(nobleSalsa.xsalsa20),
   xsalsa20poly1305: nobleSalsa.xsalsa20poly1305,
   chacha20: xorCipher(nobleChacha.chacha20),
   xchacha20: xorCipher(nobleChacha.xchacha20),

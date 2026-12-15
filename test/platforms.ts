@@ -33,8 +33,6 @@ const wrapCipher = (platform: Record<string, any>) => {
     ...platform,
     chacha20: stream(platform.chacha20),
     xchacha20: stream(platform.xchacha20),
-    salsa20: stream(platform.salsa20),
-    xsalsa20: stream(platform.xsalsa20),
     web: {},
   };
 };
@@ -46,6 +44,11 @@ export const getCipherPlatforms = () =>
 const wrapHash = (platform: Record<string, any>) => {
   const shared = {
     ...platform,
+    // Dropped Blake1 hashes: placeholders let noble-hashes' getHashes() prune them via !obj.
+    blake224: {},
+    blake256: {},
+    blake384: {},
+    blake512: {},
     hmac,
     hkdf,
     extract,

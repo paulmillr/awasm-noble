@@ -182,14 +182,6 @@ export const CIPHERS = {
     },
   },
   Same: {
-    salsa: {
-      padding: {
-        256: {
-          options: { key: buf(32), nonce: buf(8) },
-          ...addNoble('salsa20', (fn, opts) => fn(opts.key, opts.nonce)),
-        },
-      },
-    },
     chacha: {
       padding: {
         256: {
@@ -213,14 +205,6 @@ export const CIPHERS = {
               return Uint8Array.from(res);
             },
           },
-        },
-      },
-    },
-    xsalsa: {
-      padding: {
-        256: {
-          options: { key: buf(32), nonce: buf(24) },
-          ...addNoble('xsalsa20', (fn, opts) => fn(opts.key, opts.nonce)),
         },
       },
     },

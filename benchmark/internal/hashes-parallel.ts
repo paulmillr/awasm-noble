@@ -47,10 +47,8 @@ const HASHES = {
   blake2s: gen('blake2s'),
   blake2b: gen('blake2b'),
   sha3_256: gen('sha3_256'),
-  // legacy
-  blake256: gen('blake256'),
-  blake512: gen('blake512'),
   blake3: gen('blake3'),
+  // legacy
   sha1: gen('sha1'),
   md5: gen('md5'),
   ripemd160: gen('ripemd160'),

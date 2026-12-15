@@ -14,10 +14,6 @@ const SIZES = Array.from({ length: MAX }, (_, i) => i + 1);
 const ASYNC_OPTS = { asyncTick: 0 };
 const PLATFORMS = dropThreads({ wasm, wasm_threads, js } as const);
 const HASH_NAMES = [
-  'blake224',
-  'blake256',
-  'blake384',
-  'blake512',
   'blake2s',
   'blake2b',
   'blake3',
@@ -60,8 +56,6 @@ const CIPHERS = [
   { name: 'gcm', keyLen: 32, nonceLen: 12, aadLens: [5] },
   { name: 'gcmsiv', keyLen: 32, nonceLen: 12, aadLens: [5] },
   { name: 'aessiv', keyLen: 32, aadLens: [5, 9] },
-  { name: 'salsa20', keyLen: 32, nonceLen: 8 },
-  { name: 'xsalsa20', keyLen: 32, nonceLen: 24 },
   { name: 'chacha20', keyLen: 32, nonceLen: 12 },
   { name: 'xchacha20', keyLen: 32, nonceLen: 24 },
   { name: 'chacha20poly1305', keyLen: 32, nonceLen: 12, aadLens: [5] },

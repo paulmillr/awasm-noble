@@ -37,15 +37,7 @@ for (const name in PLATFORMS) {
       }
     });
     should('ciphers preserve output with overlapping input', () => {
-      for (const algorithm of [
-        'chacha20',
-        'xchacha20',
-        'salsa20',
-        'xsalsa20',
-        'cbc',
-        'ctr',
-        'ecb',
-      ]) {
+      for (const algorithm of ['chacha20', 'xchacha20', 'cbc', 'ctr', 'ecb']) {
         const factory = p[algorithm];
         const block = factory.blockLen;
         const keys = ['cbc', 'ctr', 'ecb'].includes(algorithm) ? [16, 24, 32] : [32];

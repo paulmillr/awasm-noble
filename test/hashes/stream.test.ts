@@ -100,10 +100,6 @@ for (const platformName in platforms) {
           p.keccak_256,
           p.shake128,
           p.shake256,
-          p.blake224,
-          p.blake256,
-          p.blake384,
-          p.blake512,
           p.blake2s,
           p.blake2b,
           p.blake3,
@@ -286,10 +282,6 @@ for (const platformName in platforms) {
         await p.shake256.stream(readableFromChunks(parts), { dkLen: 77 }),
         p.shake256(msg, { dkLen: 77 })
       );
-
-      // BLAKE1 salt
-      const salt = bytes(16, 44);
-      eql(await p.blake256.stream(readableFromChunks(parts), { salt }), p.blake256(msg, { salt }));
     });
 
     should('propagates stream errors, cleans up, and leaves output untouched', async () => {

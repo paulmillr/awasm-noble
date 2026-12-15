@@ -17,19 +17,9 @@ import {
   genAesSiv,
   genChacha,
   genChachaAead,
-  genSalsa,
   genSalsaAead,
 } from './ciphers.ts';
-import {
-  genBlake1,
-  genBlake2,
-  genBlake3,
-  genKeccak,
-  genMd5,
-  genRipemd,
-  genSha1,
-  genSha2,
-} from './hashes.ts';
+import { genBlake2, genBlake3, genKeccak, genMd5, genRipemd, genSha1, genSha2 } from './hashes.ts';
 import { genArgon2, genScrypt } from './kdf.ts';
 
 // Keep the generator registry obviously pure.
@@ -40,12 +30,10 @@ export const GENERATORS = /* @__PURE__ */ Object.freeze({
   genSha2,
   genRipemd,
   genMd5,
-  genBlake1,
   genBlake2,
   genBlake3,
   genScrypt,
   genArgon2,
-  genSalsa,
   genSalsaAead,
   genChacha,
   genChachaAead,
@@ -68,7 +56,6 @@ export {
   genAesOfb,
   genAesSiv,
   genArgon2,
-  genBlake1,
   genBlake2,
   genBlake3,
   genChacha,
@@ -76,7 +63,6 @@ export {
   genKeccak,
   genMd5,
   genRipemd,
-  genSalsa,
   genSalsaAead,
   genScrypt,
   genSha1,
@@ -137,30 +123,6 @@ export const md5 = {
   opts: undefined,
   compilerOpts: {},
 } satisfies ModuleSpec<'genMd5'>;
-// Blake1 legacy round counts differ from Blake2: blake256 uses 14 vs blake2s 10,
-// and blake512 uses 16 vs blake2b 12.
-export const blake256 = {
-  fn: 'genBlake1',
-  type: 'u32',
-  opts: {
-    rounds: 14,
-    shifts: [16, 12, 8, 7],
-    tbl: constants.TBL256,
-    constants: constants.B32C as any as number[],
-  },
-  compilerOpts: {},
-} satisfies ModuleSpec<'genBlake1'>;
-export const blake512 = {
-  fn: 'genBlake1',
-  type: 'u64',
-  opts: {
-    rounds: 16,
-    shifts: [32, 25, 16, 11],
-    tbl: constants.TBL512,
-    constants: constants.B64C_U64,
-  },
-  compilerOpts: {},
-} satisfies ModuleSpec<'genBlake1'>;
 export const blake2s = {
   fn: 'genBlake2',
   type: 'u32',
@@ -199,12 +161,6 @@ export const argon2 = {
   opts: {},
   compilerOpts: {},
 } satisfies ModuleSpec<'genArgon2'>;
-export const salsa20 = {
-  fn: 'genSalsa',
-  type: 'u32',
-  opts: { rounds: 20 },
-  compilerOpts: {},
-} satisfies ModuleSpec<'genSalsa'>;
 export const chacha20 = {
   fn: 'genChacha',
   type: 'u32',
@@ -278,14 +234,11 @@ export const MODULES = /* @__PURE__ */ Object.freeze({
   sha1,
   ripemd160,
   md5,
-  blake256,
-  blake512,
   blake2s,
   blake2b,
   blake3,
   scrypt,
   argon2,
-  salsa20,
   chacha20,
   salsa_poly1305,
   chacha_poly1305,

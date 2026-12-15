@@ -617,7 +617,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         const left = blocks * blockLen - take;
         let padBlocks = 0;
         if (isLast) {
-          // suffix for sha3 and length for blake1, nothing for others
+          // suffix for sha3, nothing for others
           padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix);
           blocks += padBlocks;
         }
@@ -790,7 +790,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         const left = blocks * blockLen - take;
         let padBlocks = 0;
         if (isLast) {
-          // suffix for sha3 and length for blake1, nothing for others
+          // suffix for sha3, nothing for others
           padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix);
           for (let j = 1; j < chunkLen; j++) {
             const pb2 = padding(j, take, maxBlocks, left, blockLen, suffix);
@@ -967,7 +967,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         const left = blocks * blockLen - take; // how much space we have. blockLen-rem except when rem=0
         let padBlocks = 0;
         if (isLast) {
-          padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix); // suffix for sha3 and length for blake1, nothing for others
+          padBlocks = padding(0, take, maxBlocks, left, blockLen, suffix); // suffix for sha3, nothing for others
           blocks += padBlocks;
         }
         processBlocks(0, 1, blocks, maxBlocks, blockLen, 1, left, padBlocks, 0);

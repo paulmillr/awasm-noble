@@ -187,8 +187,6 @@ const test = (name: string, platform: any) => {
     { name: 'siv', fn: platform.siv, keyLens: [32, 64], withAAD: true, noStream: true },
     { name: 'chacha20', fn: platform.chacha20, keyLens: [32] },
     { name: 'xchacha20', fn: platform.xchacha20, keyLens: [32] },
-    { name: 'salsa20', fn: platform.salsa20, keyLens: [32] },
-    { name: 'xsalsa20', fn: platform.xsalsa20, keyLens: [32] },
     { name: 'chacha20poly1305', fn: platform.chacha20poly1305, keyLens: [32], withAAD: true },
     { name: 'xchacha20poly1305', fn: platform.xchacha20poly1305, keyLens: [32], withAAD: true },
     { name: 'xsalsa20poly1305', fn: platform.xsalsa20poly1305, keyLens: [32] },

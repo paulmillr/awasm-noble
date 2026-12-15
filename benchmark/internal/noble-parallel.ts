@@ -19,7 +19,7 @@ async function main() {
 
     // prettier-ignore
     const hashes = [
-      'sha256', 'sha512', 'sha3_256', 'sha3_512', 'blake256', 'blake2b', 'blake2s', 'blake3', 'ripemd160', 'md5', 'sha1'
+      'sha256', 'sha512', 'sha3_256', 'sha3_512', 'blake2b', 'blake2s', 'blake3', 'ripemd160', 'md5', 'sha1'
     ]
     const data = new Array(10).fill(BUFFERS['1MB']);
     // warmup

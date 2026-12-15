@@ -95,8 +95,6 @@ const HASHES = {
   // sha3_384: gen('sha3_384'),
   // sha3_512: gen('sha3_512'),
   // legacy
-  // blake256: gen('blake256'),
-  // blake512: gen('blake512'),
   // sha1: gen('sha1'),
   // md5: gen('md5'),
   // ripemd160: gen('ripemd160'),

@@ -8,11 +8,7 @@ import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 const CIPHER_MODS = Object.keys(MODULES).filter((k) => {
   const fn = MODULES[k as keyof typeof MODULES].fn;
   return (
-    fn === 'genSalsa' ||
-    fn === 'genSalsaAead' ||
-    fn === 'genChacha' ||
-    fn === 'genChachaAead' ||
-    fn.startsWith('genAes')
+    fn === 'genSalsaAead' || fn === 'genChacha' || fn === 'genChachaAead' || fn.startsWith('genAes')
   );
 });
 

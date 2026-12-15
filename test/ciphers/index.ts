@@ -36,13 +36,19 @@ const SKIP = new Set([
   'output length',
   'raw stream ciphers reject oversized output buffers',
   'chacha20orig: libsodium raw stream carries into the high 32 bits',
+  'salsa20: libsodium raw stream carries into the high 32 bits',
+  'xsalsa20: libsodium raw stream carries into the high 32 bits',
   'counter=k continues the stream at block k',
+  'last valid counter block 0xfffffffe succeeds',
   'poly1305_small reference matches vectors',
   'multiple updates',
   'matches poly1305_small across 128B 2-way, > 4 KB unaligned, splits, and extremal 0xff inputs',
 ]);
 const SKIP_DESCRIBES = (name: string) =>
-  name === 'AESKW' || name.startsWith('aeskw') || name.includes('_wrap');
+  name === 'AESKW' ||
+  name.startsWith('aeskw') ||
+  name.includes('_wrap') ||
+  name.startsWith('Salsa20 (');
 const suiteStack: string[] = [];
 const curSuite = () => suiteStack[suiteStack.length - 1] || '';
 const BT = {
