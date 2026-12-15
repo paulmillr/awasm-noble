@@ -1,7 +1,5 @@
 import { should } from '@paulmillr/jsbt/test.js';
-import * as js from '../src/targets/js/index.ts';
 import * as wasm from '../src/targets/wasm/index.ts';
-// import * as js_threads from '../src/targets/js_threads/index.ts';
 import { expand, extract, hkdf } from '../src/hkdf.ts';
 import { hmac } from '../src/hmac.ts';
 import { pbkdf2, SCRYPT_BATCH } from '../src/kdf.ts';
@@ -15,8 +13,6 @@ export const dropThreads = <T extends Record<string, any>>(obj: T): T =>
     ? (Object.fromEntries(Object.entries(obj).filter(([k]) => !k.includes('threads'))) as T)
     : obj;
 export const PLATFORMS = dropThreads({
-  js,
-  // js_threads,
   wasm_threads,
   wasm,
 });

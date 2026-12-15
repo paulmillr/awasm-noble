@@ -3,7 +3,6 @@ import { deepStrictEqual } from 'node:assert';
 import { createRequire } from 'node:module';
 import { argon2d, argon2i, argon2id } from '@noble/hashes/argon2.js';
 import { WP } from '../../src/workers.ts';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 
@@ -33,7 +32,7 @@ const hash = (algorithm: string) => (t: number, m: number, p: number) =>
     hashLength: 32,
     outputType: 'binary',
   });
-const def = (algorithm: string, noble: any, _js: any, _wasm: any, threads: any) => ({
+const def = (algorithm: string, noble: any, _wasm: any, threads: any) => ({
   sync: {
     wasm: {
       default: (t: number, m: number, p: number) => _wasm(password, salt, { t, m, p, dkLen: 32 }),
@@ -42,16 +41,15 @@ const def = (algorithm: string, noble: any, _js: any, _wasm: any, threads: any) 
       hashWasm: hash(algorithm),
     },
     js: {
-      default: (t: number, m: number, p: number) => _js(password, salt, { t, m, p, dkLen: 32 }),
       oldNoble: (t: number, m: number, p: number) => noble(password, salt, { t, m, p, dkLen: 32 }),
     },
   },
 });
 
 const ARGON = {
-  argon2i: def('argon2i', argon2i, js.argon2i, wasm.argon2i, wasm_threads.argon2i),
-  argon2d: def('argon2d', argon2d, js.argon2d, wasm.argon2d, wasm_threads.argon2d),
-  argon2id: def('argon2id', argon2id, js.argon2id, wasm.argon2id, wasm_threads.argon2id),
+  argon2i: def('argon2i', argon2i, wasm.argon2i, wasm_threads.argon2i),
+  argon2d: def('argon2d', argon2d, wasm.argon2d, wasm_threads.argon2d),
+  argon2id: def('argon2id', argon2id, wasm.argon2id, wasm_threads.argon2id),
 };
 
 async function main() {

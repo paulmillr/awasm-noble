@@ -1,7 +1,7 @@
 /**
  * Core MAC logic for Ghash, Polyval, Poly1305.
  * The file is not used in end-user code. Instead, it's used by awasm-compiler
- * to generate different build targets (wasm, wasm_threads, js, runtime).
+ * to generate different build targets (wasm, wasm_threads, runtime).
  * @module
  */
 import type {

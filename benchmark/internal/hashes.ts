@@ -1,9 +1,7 @@
 import compare from '@paulmillr/jsbt/benchmark-compare.js';
 
 import { deepStrictEqual } from 'node:assert';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
-// import * as js_threads from '../../src/targets/js_threads/index.ts';
 import { hash as b3rs } from 'blake3-wasm-rs';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 
@@ -54,21 +52,14 @@ const NODE_HASHES = Object.fromEntries(
 );
 
 const gen = (name) => {
-  const jsVer = js[name];
   const wasmVer = wasm[name];
   const wasmB: any = { default: wasmVer };
   if (HWASM[name]) wasmB.hashWasm = HWASM[name];
   if (name === 'blake3') wasmB.b3rs = b3rs;
-  //if (name === 'blake3') wasmB.fastest = blakeFastest.hash;
-  // wasmB.stream = (buf) => wasmVer.create().update(buf).digest();
-  // wasmB.stub = stubs[name];
   if (wasm_threads[name]) wasmB.threads = wasm_threads[name];
   if (NODE_HASHES[name]) wasmB.node = NODE_HASHES[name];
-  const jsB: any = { default: jsVer };
+  const jsB: any = {};
   if (NOBLE[name]) jsB.oldNoble = NOBLE[name];
-  //jsB.stream = (buf) => jsVer.create().update(buf).digest();
-  //if (js_threads[name]) jsB.threads = js_threads[name];
-  //jsB.runtime = runtime[name];
   return { wasm: wasmB, js: jsB };
 };
 

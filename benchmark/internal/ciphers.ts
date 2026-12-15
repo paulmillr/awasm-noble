@@ -4,7 +4,6 @@ import {
 } from '@chainsafe/as-chacha20poly1305';
 import compare from '@paulmillr/jsbt/benchmark-compare.js';
 import { createCipheriv, createDecipheriv } from 'node:crypto';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import { concatBytes } from '@noble/hashes/utils.js';
@@ -74,7 +73,7 @@ const nodeAES = (name, pcks7 = true) => {
 
 function addNoble(algoName: string, cons: any) {
   const res = {};
-  for (const [name, lib] of Object.entries({ wasm, wasm_threads, js, oldNoble: NOBLE })) {
+  for (const [name, lib] of Object.entries({ wasm, wasm_threads, oldNoble: NOBLE })) {
     const fn = lib[algoName];
     res[name] = {
       encrypt: (buf, opts) => cons(fn, opts).encrypt(buf),
@@ -86,7 +85,7 @@ function addNoble(algoName: string, cons: any) {
 
 function addAwasm(algoName: string, cons: any) {
   const res = {};
-  for (const [name, lib] of Object.entries({ wasm, wasm_threads, js })) {
+  for (const [name, lib] of Object.entries({ wasm, wasm_threads })) {
     const fn = lib[algoName];
     res[name] = {
       encrypt: (buf, opts) => cons(fn, opts).encrypt(buf),
@@ -301,7 +300,6 @@ const splitLibs = (libs: Record<string, any>) => {
     if (name === 'wasm') out.wasm.default = fn;
     else if (name === 'wasm_threads') out.wasm.threads = fn;
     else if (name === 'node') out.wasm.node = fn;
-    else if (name === 'js') out.js.default = fn;
     else if (name === 'oldNoble') out.js.oldNoble = fn;
     else if (name === 'chainsafe') out.js.chainsafe = fn;
     else out.js[name] = fn;

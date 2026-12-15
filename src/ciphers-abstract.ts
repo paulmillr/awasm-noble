@@ -179,14 +179,6 @@ export const mkCipher = <Mod extends CipherMod>(
   };
   const reset = (maxWritten: number) => {
     if (!mod) throw new Error('missing module');
-    if (platform === 'js') {
-      // JS `.fill(0)` is slow on large buffers. Clear the written prefix via `cleanFast`,
-      // and ask the module to reset only its state/small scratch.
-      if (maxWritten) cleanFast(BUFFER, maxWritten);
-      cleanFast(STATE);
-      mod.reset(0);
-      return;
-    }
     mod.reset(maxWritten);
   };
   const runBlocks = (dir: Dir, blocks: number, isLast: number, left: number, round?: number) => {

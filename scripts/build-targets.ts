@@ -370,7 +370,7 @@ async function main() {
   for (const k in MODULES) {
     if (only.length && !only.includes(k)) continue;
     const v = MODULES[k];
-    toBuild.push({ name: k, cOpts: v.compilerOpts, versions: ['wasm', 'js', 'wasm_threads'] });
+    toBuild.push({ name: k, cOpts: v.compilerOpts, versions: ['wasm', 'wasm_threads'] });
   }
   const BMODULES = Object.fromEntries(await parallelMap(toBuild));
   if (only.length) {
@@ -404,7 +404,10 @@ async function main() {
 
   // Collect versions
   const versions = new Set<string>();
-  iter((name, ver, mod) => versions.add(ver));
+  iter((name, ver, mod) => {
+    if (!mod || name === 'typeMod') return;
+    versions.add(ver);
+  });
   versions.add('runtime');
   // Write instances
   if (!only.length) {
@@ -520,7 +523,7 @@ ${Array.from(instances).join('\n')}`
     // NOTE: we cannot rewrite all types if only one module changed, since we don't know types for others
     const types: Record<string, Set<string>> = {};
     iter((name, ver, mod) => {
-      if (!mod) return;
+      if (!mod || name === 'typeMod') return;
       if (!types[name]) types[name] = new Set();
       types[name].add(mod.typeRaw);
     });

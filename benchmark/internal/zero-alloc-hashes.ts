@@ -1,7 +1,6 @@
 import compare from '@paulmillr/jsbt/benchmark-compare.js';
 
 import { deepStrictEqual } from 'node:assert';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import { WP } from '../../src/workers.ts';
@@ -36,7 +35,6 @@ const genSha256 = (lib: any) => {
 
 const HASHES = {
   sha256: {
-    js: genSha256(js),
     wasm: genSha256(wasm),
     wasm_threads: genSha256(wasm_threads),
   },
@@ -59,7 +57,7 @@ async function main() {
     defaults: {
       buffer: '64B',
       algorithm: 'sha256',
-      platform: 'js',
+      platform: 'wasm',
     },
     iterations: ({ args }) => {
       const buf = args[0];

@@ -1,7 +1,6 @@
 import { should } from '@paulmillr/jsbt/test.js';
 import { MODULES } from '../../src/modules/index.ts';
 import { Definitions as CipherDefinitions } from '../../src/ciphers.ts';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 
@@ -48,7 +47,7 @@ const runCipher = (name: string, fn: any) => {
 };
 
 should('ciphers memory zeroized after use', async () => {
-  const libs = { js, wasm, wasm_threads };
+  const libs = { wasm, wasm_threads };
   for (const [ver, lib] of Object.entries(libs)) {
     for (const name in CipherDefinitions) {
       const fn = (lib as Record<string, any>)[name];
@@ -62,7 +61,7 @@ should('ciphers memory zeroized after use', async () => {
   }
   const leaks: string[] = [];
   for (const mod of CIPHER_MODS) {
-    for (const ver of ['js', 'wasm', 'wasm_threads'] as const) {
+    for (const ver of ['wasm', 'wasm_threads'] as const) {
       const curMod = (await import(`../../src/targets/${ver}/${mod}.js`)).default();
       const checkRanges = ranges(curMod.memory, curMod.segments);
       for (const [pos, len] of checkRanges) {

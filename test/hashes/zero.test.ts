@@ -1,7 +1,6 @@
 import { should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, throws } from 'node:assert';
 import { Definitions as HashDefinitions } from '../../src/hashes.ts';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 
@@ -43,7 +42,7 @@ const runHash = (fn: any, check: () => void) => {
 
 for (const mode of ['hashes', 'XOF', 'initialization', 'initialization errors'])
   should(`${mode} memory zeroized after use`, async () => {
-    const libs = process.env.NO_THREADS ? { js, wasm } : { js, wasm, wasm_threads };
+    const libs = process.env.NO_THREADS ? { wasm } : { wasm, wasm_threads };
     const zero = new Uint8Array(4096);
     for (const [ver, lib] of Object.entries(libs)) {
       for (const [name, def] of Object.entries(HashDefinitions)) {

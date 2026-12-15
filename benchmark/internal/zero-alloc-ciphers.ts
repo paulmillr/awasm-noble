@@ -1,7 +1,6 @@
 import compare from '@paulmillr/jsbt/benchmark-compare.js';
 
 import { deepStrictEqual } from 'node:assert';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import { WP } from '../../src/workers.ts';
@@ -54,7 +53,6 @@ const genCtr = (lib: any) => {
 
 const CIPHERS = {
   'aes-ctr-256': {
-    js: genCtr(js),
     wasm: genCtr(wasm),
     wasm_threads: genCtr(wasm_threads),
   },
@@ -65,7 +63,7 @@ async function sanityCheck() {
   const key = buf(32);
   const iv = buf(16);
   iv[15] = 7;
-  for (const lib of [js, wasm, wasm_threads]) {
+  for (const lib of [wasm, wasm_threads]) {
     // Check that output-buffered path matches allocating path (same key+nonce).
     const a = lib.ctr(key, iv.slice()).encrypt(b);
     const out = new Uint8Array(b.length);
@@ -82,7 +80,7 @@ async function main() {
     defaults: {
       buffer: '64B',
       algorithm: 'aes-ctr-256',
-      platform: 'js',
+      platform: 'wasm',
     },
     iterations: ({ args }) => {
       const buf = args[0];

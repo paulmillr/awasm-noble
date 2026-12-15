@@ -1,5 +1,3 @@
-import * as js from '../../src/targets/js/index.ts';
-// import * as js_threads from '../../src/targets/js_threads/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import { NOBLE } from '../noble-all.ts';
@@ -59,15 +57,13 @@ export const BUFS = [
 ];
 
 export const HASHES = {};
-const ALL = new Set([...Object.keys(js), ...Object.keys(wasm)]);
+const ALL = new Set(Object.keys(wasm));
 for (const k of ALL) {
   // if (!runtime[k]) continue;
   if (k === 'scrypt' || k.startsWith('argon')) continue;
   if (typeof NOBLE[k]?.create !== 'function') continue;
   const noble = NOBLE[k];
-  const versions = [js[k], wasm[k] /*js_threads[k]*/, , wasm_threads[k] /*runtime[k]*/].filter(
-    (i) => !!i
-  );
+  const versions = [wasm[k], wasm_threads[k]].filter((i) => !!i);
   HASHES[k] = {
     noble,
     versions,

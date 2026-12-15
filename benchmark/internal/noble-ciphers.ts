@@ -1,5 +1,4 @@
 import mark from '@paulmillr/jsbt/benchmark.js';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 
 function buf(n: number) {
@@ -30,7 +29,7 @@ async function main() {
   const nonce = buf(12);
   const nonce16 = buf(16);
   const nonce24 = buf(24);
-  for (const [platform, libs] of Object.entries({ wasm, js })) {
+  for (const [platform, libs] of Object.entries({ wasm })) {
     console.log('# ' + platform);
     const {
       xsalsa20poly1305,

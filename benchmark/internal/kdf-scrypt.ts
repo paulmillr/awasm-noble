@@ -5,7 +5,6 @@ import { utf8ToBytes } from '@noble/hashes/utils.js';
 import * as hashWasm from 'hash-wasm';
 import { WP } from '../../src/workers.ts';
 
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 // import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
@@ -36,8 +35,6 @@ const SCRYPT = {
         }),
     },
     js: {
-      default: (N, r, p) => js.scrypt.async(spassword, ssalt, { N, r, p }),
-      //threads: (N, r, p) => js_threads.scrypt.async(spassword, ssalt, { N, r, p }),
       oldNoble: (N, r, p) => scryptAsync(spassword, ssalt, { N, r, p }),
     },
   },
@@ -47,8 +44,6 @@ const SCRYPT = {
       threads: (N, r, p) => wasm_threads.scrypt(spassword, ssalt, { N, r, p }),
     },
     js: {
-      default: (N, r, p) => js.scrypt(spassword, ssalt, { N, r, p }),
-      //threads: (N, r, p) => js_threads.scrypt(spassword, ssalt, { N, r, p }),
       oldNoble: (N, r, p) => scrypt(spassword, ssalt, { N, r, p }),
     },
   },

@@ -3,7 +3,6 @@ import { deepStrictEqual } from 'node:assert';
 // noble hashes
 import { blake3 } from '@noble/hashes/blake3.js';
 import { shake128, shake256 } from '@noble/hashes/sha3.js';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 // hash wasm
 import * as hashWasm from 'hash-wasm';
@@ -26,15 +25,15 @@ const wrapNoble = (noble) => (bufLen) => noble(MSG, { dkLen: bufLen });
 const HASHES = {
   shake128: {
     wasm: { default: wrapNoble(wasm.shake128) },
-    js: { default: wrapNoble(js.shake128), oldNoble: wrapNoble(shake128) },
+    js: { oldNoble: wrapNoble(shake128) },
   },
   shake256: {
     wasm: { default: wrapNoble(wasm.shake256) },
-    js: { default: wrapNoble(js.shake256), oldNoble: wrapNoble(shake256) },
+    js: { oldNoble: wrapNoble(shake256) },
   },
   blake3: {
     wasm: { default: wrapNoble(wasm.blake3), hashWasm: HWASM.blake3 },
-    js: { default: wrapNoble(js.blake3), oldNoble: wrapNoble(blake3) },
+    js: { oldNoble: wrapNoble(blake3) },
   },
 };
 

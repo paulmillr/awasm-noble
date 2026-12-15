@@ -4,7 +4,6 @@ Watch memory in async mode and crash if there is non-zero (except round constant
 
 import { Definitions as CipherDefinitions } from '../src/ciphers.ts';
 import { MODULES } from '../src/modules/index.ts';
-import * as js from '../src/targets/js/index.ts';
 import * as wasm from '../src/targets/wasm/index.ts';
 import * as wasm_threads from '../src/targets/wasm_threads/index.ts';
 
@@ -32,7 +31,7 @@ Main issue, how the to import modules?
   const tmp = new Uint8Array(32);
   // NO_THREADS check is inlined (not platforms.dropThreads) because platforms.ts imports
   // this file — see dropThreads for the rationale.
-  const libs = process.env.NO_THREADS ? { js, wasm } : { js, wasm, wasm_threads };
+  const libs = process.env.NO_THREADS ? { wasm } : { wasm, wasm_threads };
   for (const [ver, lib] of Object.entries(libs)) {
     for (const k in lib) {
       const fn = lib[k];
@@ -64,7 +63,7 @@ export function watchMemory() {
   const ready = (async () => {
     const mem = {};
     for (const mod in MODULES) {
-      const vers = process.env.NO_THREADS ? ['wasm', 'js'] : ['wasm', 'js', 'wasm_threads'];
+      const vers = process.env.NO_THREADS ? ['wasm'] : ['wasm', 'wasm_threads'];
       for (const ver of vers) {
         const curMod = (await import(`../src/targets/${ver}/${mod}.js`)).default();
         const skip: [number, number][] = [];

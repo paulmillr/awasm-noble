@@ -3,7 +3,6 @@
   "version": "0.1.5",
   "exports": {
     ".": "./src/index.ts",
-    "./js.js": "./src/js.ts",
     "./wasm.js": "./src/wasm.ts",
     "./wasm_threads.js": "./src/wasm_threads.ts",
     "./kdf.js": "./src/kdf.ts",

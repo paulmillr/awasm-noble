@@ -2,7 +2,6 @@ import bench from '@paulmillr/jsbt/benchmark.js';
 import { hkdf } from '../../src/hkdf.ts';
 import { hmac } from '../../src/hmac.ts';
 import { pbkdf2 } from '../../src/kdf.ts';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 
 function buf(size) {
@@ -19,7 +18,7 @@ const buffers = [
 ];
 
 async function main() {
-  for (const [platform, libs] of Object.entries({ wasm, js })) {
+  for (const [platform, libs] of Object.entries({ wasm })) {
     console.log('# ' + platform);
     const d = buf(32);
     for (let i = 0; i < 1_000_000; i++) libs.sha256(d); // warm-up

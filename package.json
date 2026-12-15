@@ -33,7 +33,6 @@
   },
   "exports": {
     ".": "./index.js",
-    "./js.js": "./js.js",
     "./wasm.js": "./wasm.js",
     "./wasm_threads.js": "./wasm_threads.js",
     "./kdf.js": "./kdf.js",

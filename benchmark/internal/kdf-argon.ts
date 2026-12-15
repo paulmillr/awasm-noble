@@ -10,7 +10,6 @@ import {
 } from '@noble/hashes/argon2.js';
 import * as hashWasm from 'hash-wasm';
 import { WP } from '../../src/workers.ts';
-import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 // import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
@@ -46,8 +45,6 @@ const ARGON = {
           }),
       },
       js: {
-        default: (t, m, p) => js.argon2i.async(password, salt, { t, m, p, dkLen: 32 }),
-        //threads: (t, m, p) => js_threads.argon2i.async(password, salt, { t, m, p, dkLen: 32 }),
         oldNoble: (t, m, p) => argon2iAsync(password, salt, { t, m, p, dkLen: 32 }),
       },
     },
@@ -57,8 +54,6 @@ const ARGON = {
         threads: (t, m, p) => wasm_threads.argon2i(password, salt, { t, m, p, dkLen: 32 }),
       },
       js: {
-        default: (t, m, p) => js.argon2i(password, salt, { t, m, p, dkLen: 32 }),
-        //threads: (t, m, p) => js_threads.argon2i(password, salt, { t, m, p, dkLen: 32 }),
         oldNoble: (t, m, p) => argon2i(password, salt, { t, m, p, dkLen: 32 }),
       },
     },
@@ -80,8 +75,6 @@ const ARGON = {
           }),
       },
       js: {
-        default: (t, m, p) => js.argon2d.async(password, salt, { t, m, p, dkLen: 32 }),
-        //threads: (t, m, p) => js_threads.argon2d.async(password, salt, { t, m, p, dkLen: 32 }),
         oldNoble: (t, m, p) => argon2dAsync(password, salt, { t, m, p, dkLen: 32 }),
       },
     },
@@ -91,8 +84,6 @@ const ARGON = {
         threads: (t, m, p) => wasm_threads.argon2d(password, salt, { t, m, p, dkLen: 32 }),
       },
       js: {
-        default: (t, m, p) => js.argon2d(password, salt, { t, m, p, dkLen: 32 }),
-        //threads: (t, m, p) => js_threads.argon2d(password, salt, { t, m, p, dkLen: 32 }),
         oldNoble: (t, m, p) => argon2d(password, salt, { t, m, p, dkLen: 32 }),
       },
     },
@@ -114,8 +105,6 @@ const ARGON = {
           }),
       },
       js: {
-        default: (t, m, p) => js.argon2id.async(password, salt, { t, m, p, dkLen: 32 }),
-        //threads: (t, m, p) => js_threads.argon2id.async(password, salt, { t, m, p, dkLen: 32 }),
         oldNoble: (t, m, p) => argon2idAsync(password, salt, { t, m, p, dkLen: 32 }),
       },
     },
@@ -125,8 +114,6 @@ const ARGON = {
         threads: (t, m, p) => wasm_threads.argon2id(password, salt, { t, m, p, dkLen: 32 }),
       },
       js: {
-        default: (t, m, p) => js.argon2id(password, salt, { t, m, p, dkLen: 32 }),
-        //threads: (t, m, p) => js_threads.argon2id(password, salt, { t, m, p, dkLen: 32 }),
         oldNoble: (t, m, p) => argon2id(password, salt, { t, m, p, dkLen: 32 }),
       },
     },

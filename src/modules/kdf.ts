@@ -1,7 +1,7 @@
 /**
  * Core KDF logic for Scrypt and Argon2.
  * The file is not used in end-user code. Instead, it's used by awasm-compiler
- * to generate different build targets (wasm, wasm_threads, js, runtime).
+ * to generate different build targets (wasm, wasm_threads, runtime).
  * @module
  */
 import type { Scope, Val } from '@awasm/compiler/module.js';
