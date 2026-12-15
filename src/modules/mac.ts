@@ -191,7 +191,8 @@ export const ghashBlocks2Tier = (
   tableMode: U32ScalarMem,
   mode: 'ghash' | 'polyval',
   clear = false,
-  m8Run?: (blocks: Val<'u32'>, yRaw0: Val<'u32x4'>) => Val<'u32x4'>
+  m8Run?: (blocks: Val<'u32'>, yRaw0: Val<'u32x4'>) => Val<'u32x4'>,
+  bufOff?: Val<'u32'>
 ) => {
   const { u32, u32x4, u8x16 } = f.types;
   f.ifElse(u32.ne(blocks, u32.const(0)), [], () => {
@@ -276,7 +277,8 @@ export const ghashBlocks2Tier = (
         }
         const isRev = mode === 'polyval';
         const [yRaw] = f.doN1([yRaw0], blocks, (chunkPos, sRaw) => {
-          const x = u32x4.xor(sRaw, readMSG(f, buffer[chunkPos], clear));
+          const idx = bufOff ? u32.add(bufOff, chunkPos) : chunkPos;
+          const x = u32x4.xor(sRaw, readMSG(f, buffer[idx], clear));
           const w0 = u32x4.extractLane(x, isRev ? 3 : 0);
           const w1 = u32x4.extractLane(x, isRev ? 2 : 1);
           const w2 = u32x4.extractLane(x, isRev ? 1 : 2);
@@ -293,7 +295,8 @@ export const ghashBlocks2Tier = (
       () => {
         // Tier 1: 4-bit 2-table Shoup (512 B table, fast init & wipe for small inputs).
         const [yv] = f.doN1([y.get()], blocks, (chunkPos, s) => {
-          const x = u32x4.xor(s, toBE(readMSG(f, buffer[chunkPos], clear)));
+          const idx = bufOff ? u32.add(bufOff, chunkPos) : chunkPos;
+          const x = u32x4.xor(s, toBE(readMSG(f, buffer[idx], clear)));
           let z = zero;
           for (let wi = 3; wi >= 0; wi--) {
             const w = u32x4.extractLane(x, wi);
@@ -458,7 +461,19 @@ export const ghashParallelOps =
           const hMem = f.memory.state.ghash.h;
           const modeMem = f.memory.ghashTable.mode;
           if (!f.flags.threads) {
-            ghashBlocks2Tier(f, blocks, buffer, yMem, hMem, table, modeMem, mode);
+            ghashBlocks2Tier(
+              f,
+              blocks,
+              buffer,
+              yMem,
+              hMem,
+              table,
+              modeMem,
+              mode,
+              false,
+              undefined,
+              bufOff
+            );
             return;
           }
           const callM8 = (start: Val<'u32'>, count: Val<'u32'>, y0: Val<'u32x4'>) => {
@@ -705,7 +720,9 @@ const polyFinish = (f: Pick<Scope, 'types'>, poly: PolyMem, spec: LimbSpec) => {
     H[i] = u32.and(v, limbMask);
   }
   H[0] = u32.add(H[0], u32.mul(c, c5));
-  for (let i = 0; i < (spec.count === LIMB_SPEC.count ? 2 : 1); i++) {
+  // Propagate any carry out of H[0] across all limbs so H[0..count-2] < 2^bits even when
+  // parallel carry reduction (polyReduce5) left H[count-1] >= 2^bits while H[1] == 2^bits - 1.
+  for (let i = 0; i < spec.count - 1; i++) {
     c = u32.shr(H[i], spec.bits);
     H[i] = u32.and(H[i], limbMask);
     H[i + 1] = u32.add(H[i + 1], c);

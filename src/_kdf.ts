@@ -258,228 +258,231 @@ function mkArgon2(
           '"maxmem" limit was hit: memUsed(mP*1024)=' + memUsed + ', maxmem=' + maxmem
         );
       const B = new Uint32Array(memUsed / 4);
-      for (let l = 0; l < p; l++) {
-        const i = perBlock * laneLen * l;
-        H0[17] = l;
-        H0[16] = 0;
-        B.set(u32(Hp(H0, 1024)), i);
-        H0[16] = 1;
-        B.set(u32(Hp(H0, 1024)), i + perBlock);
-      }
-      clean(BUF, H0);
+      const B_final = new Uint32Array(perBlock);
+      try {
+        for (let l = 0; l < p; l++) {
+          const i = perBlock * laneLen * l;
+          H0[17] = l;
+          H0[16] = 0;
+          B.set(u32(Hp(H0, 1024)), i);
+          H0[16] = 1;
+          B.set(u32(Hp(H0, 1024)), i + perBlock);
+        }
+        clean(BUF, H0);
 
-      const MAX_PARALLEL = Math.min(p, ARGON_MAX_PARALLEL);
-      const inputBlocksChunks: Uint32Array[] = [];
-      const MAX_BLOCKS = Math.floor(ARGON_MAX_BLOCKS / MAX_PARALLEL);
-      // console.log('MAX_BLOCKS', { MAX_BLOCKS, MAX_PARALLEL });
-      const stride = MAX_BLOCKS * 256;
-      // Four reserved blocks plus eight outputs minimize checkpoint traffic without starving the
-      // generated kernel; smaller measured windows lose throughput despite copying less state.
-      const MAX_BUFFER_SIZE = ARGON_WINDOW_BLOCKS;
-      for (let i = 0; i < MAX_PARALLEL; i++)
-        inputBlocksChunks.push(INPUT_BLOCKS.subarray(i * stride, (i + 1) * stride));
-      const total = t * ARGON2_SYNC_POINTS * p * segmentLen - 2 * p;
-      let progress: ReturnType<AsyncSetup>;
-      if ((setup as AsyncSetup & { isAsync?: boolean }).isAsync) {
-        const checkpointStride = MAX_BUFFER_SIZE * perBlock;
-        const touchedBlocks = MAX_PARALLEL * MAX_BUFFER_SIZE;
-        let savedInput32: Uint32Array | undefined;
-        progress = setup({
-          total,
-          stateBytes: MAX_PARALLEL * checkpointStride * 4,
-          save: (state: Uint8Array) => {
-            if (!savedInput32) savedInput32 = u32(state);
-            for (let i = 0; i < MAX_PARALLEL; i++)
-              savedInput32.set(
-                inputBlocksChunks[i].subarray(0, checkpointStride),
-                i * checkpointStride
-              );
-            // Shared scratch must not expose this call's state while another async call runs.
-            INDICES.subarray(0, touchedBlocks).fill(0);
-            REF_INDICES.subarray(0, touchedBlocks).fill(0);
-            REF_BLOCKS.subarray(0, touchedBlocks * perBlock).fill(0);
-            for (let i = 0; i < MAX_PARALLEL; i++)
-              inputBlocksChunks[i].subarray(0, checkpointStride).fill(0);
-          },
-          restore: (state: Uint8Array) => {
-            if (!savedInput32) savedInput32 = u32(state);
-            for (let i = 0; i < MAX_PARALLEL; i++)
-              inputBlocksChunks[i]
-                .subarray(0, checkpointStride)
-                .set(savedInput32.subarray(i * checkpointStride, (i + 1) * checkpointStride));
-          },
-        });
-      } else {
-        progress = setup({ total });
-      }
+        const MAX_PARALLEL = Math.min(p, ARGON_MAX_PARALLEL);
+        const inputBlocksChunks: Uint32Array[] = [];
+        const MAX_BLOCKS = Math.floor(ARGON_MAX_BLOCKS / MAX_PARALLEL);
+        // console.log('MAX_BLOCKS', { MAX_BLOCKS, MAX_PARALLEL });
+        const stride = MAX_BLOCKS * 256;
+        // Four reserved blocks plus eight outputs minimize checkpoint traffic without starving the
+        // generated kernel; smaller measured windows lose throughput despite copying less state.
+        const MAX_BUFFER_SIZE = ARGON_WINDOW_BLOCKS;
+        for (let i = 0; i < MAX_PARALLEL; i++)
+          inputBlocksChunks.push(INPUT_BLOCKS.subarray(i * stride, (i + 1) * stride));
+        const total = t * ARGON2_SYNC_POINTS * p * segmentLen - 2 * p;
+        let progress: ReturnType<AsyncSetup>;
+        if ((setup as AsyncSetup & { isAsync?: boolean }).isAsync) {
+          const checkpointStride = MAX_BUFFER_SIZE * perBlock;
+          const touchedBlocks = MAX_PARALLEL * MAX_BUFFER_SIZE;
+          let savedInput32: Uint32Array | undefined;
+          progress = setup({
+            total,
+            stateBytes: MAX_PARALLEL * checkpointStride * 4,
+            save: (state: Uint8Array) => {
+              if (!savedInput32) savedInput32 = u32(state);
+              for (let i = 0; i < MAX_PARALLEL; i++)
+                savedInput32.set(
+                  inputBlocksChunks[i].subarray(0, checkpointStride),
+                  i * checkpointStride
+                );
+              // Shared scratch must not expose this call's state while another async call runs.
+              INDICES.subarray(0, touchedBlocks).fill(0);
+              REF_INDICES.subarray(0, touchedBlocks).fill(0);
+              REF_BLOCKS.subarray(0, touchedBlocks * perBlock).fill(0);
+              for (let i = 0; i < MAX_PARALLEL; i++)
+                inputBlocksChunks[i].subarray(0, checkpointStride).fill(0);
+            },
+            restore: (state: Uint8Array) => {
+              if (!savedInput32) savedInput32 = u32(state);
+              for (let i = 0; i < MAX_PARALLEL; i++)
+                inputBlocksChunks[i]
+                  .subarray(0, checkpointStride)
+                  .set(savedInput32.subarray(i * checkpointStride, (i + 1) * checkpointStride));
+            },
+          });
+        } else {
+          progress = setup({ total });
+        }
 
-      const address_chunks = inputBlocksChunks.map((i: Uint32Array) => i.subarray(0, 256));
+        const address_chunks = inputBlocksChunks.map((i: Uint32Array) => i.subarray(0, 256));
 
-      for (let chunk = 0; chunk < MAX_PARALLEL; chunk++) {
-        address_chunks[chunk][6] = mP;
-        address_chunks[chunk][8] = t;
-        address_chunks[chunk][10] = type;
-      }
+        for (let chunk = 0; chunk < MAX_PARALLEL; chunk++) {
+          address_chunks[chunk][6] = mP;
+          address_chunks[chunk][8] = t;
+          address_chunks[chunk][10] = type;
+        }
 
-      for (let r = 0; r < t; r++) {
-        const needXor = r !== 0 && version === 0x13;
-        for (let chunk = 0; chunk < MAX_PARALLEL; chunk++) address_chunks[chunk][0] = r;
+        for (let r = 0; r < t; r++) {
+          const needXor = r !== 0 && version === 0x13;
+          for (let chunk = 0; chunk < MAX_PARALLEL; chunk++) address_chunks[chunk][0] = r;
 
-        for (let s = 0; s < ARGON2_SYNC_POINTS; s++) {
-          for (let chunk = 0; chunk < MAX_PARALLEL; chunk++) address_chunks[chunk][4] = s;
-          const dataIndependent = type == AT.Argon2i || (type == AT.Argon2id && r === 0 && s < 2);
-          const startPos = r === 0 && s === 0 ? 2 : 0;
+          for (let s = 0; s < ARGON2_SYNC_POINTS; s++) {
+            for (let chunk = 0; chunk < MAX_PARALLEL; chunk++) address_chunks[chunk][4] = s;
+            const dataIndependent = type == AT.Argon2i || (type == AT.Argon2id && r === 0 && s < 2);
+            const startPos = r === 0 && s === 0 ? 2 : 0;
 
-          for (let l = 0; l < p; l += MAX_PARALLEL) {
-            const LANES_LEFT = Math.min(p - l, MAX_PARALLEL);
+            for (let l = 0; l < p; l += MAX_PARALLEL) {
+              const LANES_LEFT = Math.min(p - l, MAX_PARALLEL);
 
-            for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
-              const lane = l + chunk;
-              address_chunks[chunk][2] = lane;
-              address_chunks[chunk][12] = 0;
-            }
+              for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
+                const lane = l + chunk;
+                address_chunks[chunk][2] = lane;
+                address_chunks[chunk][12] = 0;
+              }
 
-            // Init Copy: Load initial 'prev' block
-            for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
-              const lane = l + chunk;
-              const offset = lane * laneLen + s * segmentLen + startPos;
-              const prev = offset % laneLen === 0 ? offset + laneLen - 1 : offset - 1;
-              inputBlocksChunks[chunk].set(
-                B.subarray(perBlock * prev, perBlock * (prev + 1)),
-                perBlock * 3
-              );
-            }
-            // TODO: Very fragile part here, should be MAX_BLOCKS, but breaks in that case
-            let cursor = 3;
-            let flushStartRel = startPos;
-            let addressReady = false;
-            for (let batchStart = startPos; batchStart < segmentLen;) {
-              let wasmStart = cursor + 1;
-              let slots = MAX_BUFFER_SIZE - wasmStart;
-              const minNeeded = dataIndependent ? 1 : 1;
+              // Init Copy: Load initial 'prev' block
+              for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
+                const lane = l + chunk;
+                const offset = lane * laneLen + s * segmentLen + startPos;
+                const prev = offset % laneLen === 0 ? offset + laneLen - 1 : offset - 1;
+                inputBlocksChunks[chunk].set(
+                  B.subarray(perBlock * prev, perBlock * (prev + 1)),
+                  perBlock * 3
+                );
+              }
+              // TODO: Very fragile part here, should be MAX_BLOCKS, but breaks in that case
+              let cursor = 3;
+              let flushStartRel = startPos;
+              let addressReady = false;
+              for (let batchStart = startPos; batchStart < segmentLen;) {
+                let wasmStart = cursor + 1;
+                let slots = MAX_BUFFER_SIZE - wasmStart;
+                const minNeeded = dataIndependent ? 1 : 1;
 
-              if (slots < minNeeded) {
-                // Buffer Full: Batch Flush
-                const flushLen = (cursor + 1 - 4) * perBlock;
-                if (flushLen > 0) {
+                if (slots < minNeeded) {
+                  // Buffer Full: Batch Flush
+                  const flushLen = (cursor + 1 - 4) * perBlock;
+                  if (flushLen > 0) {
+                    for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
+                      const segOffset = (l + chunk) * laneLen + s * segmentLen;
+                      B.set(
+                        inputBlocksChunks[chunk].subarray(4 * perBlock, (cursor + 1) * perBlock),
+                        (segOffset + flushStartRel) * perBlock
+                      );
+                    }
+                  }
+                  // Reset Window
                   for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
-                    const segOffset = (l + chunk) * laneLen + s * segmentLen;
-                    B.set(
-                      inputBlocksChunks[chunk].subarray(4 * perBlock, (cursor + 1) * perBlock),
-                      (segOffset + flushStartRel) * perBlock
+                    inputBlocksChunks[chunk].copyWithin(
+                      3 * perBlock,
+                      cursor * perBlock,
+                      (cursor + 1) * perBlock
+                    );
+                  }
+                  cursor = 3;
+                  wasmStart = 4;
+                  flushStartRel = batchStart;
+                  slots = MAX_BUFFER_SIZE - 4;
+                  addressReady = false;
+                }
+
+                const remaining = segmentLen - batchStart;
+                const batchSize = Math.min(remaining, dataIndependent ? slots : 1);
+                const batchLen = batchSize * perBlock;
+
+                // A. Batch Load XOR Data
+                if (needXor) {
+                  for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
+                    const offset = (l + chunk) * laneLen + s * segmentLen + batchStart;
+                    inputBlocksChunks[chunk].set(
+                      B.subarray(offset * perBlock, offset * perBlock + batchLen),
+                      wasmStart * perBlock
                     );
                   }
                 }
-                // Reset Window
+                // B. Generate Addresses
+                // Data-dependent mode prepares the next address inside the fused compress call below.
+                if (dataIndependent || !addressReady) {
+                  // Pass flushStartRel to WASM
+                  mod.getAddresses(
+                    0,
+                    LANES_LEFT,
+                    batchSize,
+                    laneLen,
+                    segmentLen,
+                    batchStart,
+                    lanes,
+                    cursor,
+                    flushStartRel,
+                    MAX_PARALLEL
+                  );
+                  addressReady = true;
+                }
+                // C. Cache Miss Loading
+                // Optimized: WASM handles dirty buffer, JS only does true misses
                 for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
-                  inputBlocksChunks[chunk].copyWithin(
-                    3 * perBlock,
-                    cursor * perBlock,
-                    (cursor + 1) * perBlock
-                  );
+                  for (let k = 0; k < batchSize; k++) {
+                    const currentPos = wasmStart + k;
+                    if (REF_INDICES[currentPos * MAX_PARALLEL + chunk] !== currentPos) continue;
+                    const val = INDICES[MAX_PARALLEL * k + chunk];
+                    REF_BLOCKS.set(
+                      B.subarray(perBlock * val, perBlock * (val + 1)),
+                      (currentPos * MAX_PARALLEL + chunk) * perBlock
+                    );
+                  }
                 }
-                cursor = 3;
-                wasmStart = 4;
-                flushStartRel = batchStart;
-                slots = MAX_BUFFER_SIZE - 4;
-                addressReady = false;
+                // D. Run WASM Kernel
+                if (dataIndependent) {
+                  mod.compress(0, LANES_LEFT, batchSize, cursor, needXor ? 1 : 0, MAX_PARALLEL);
+                } else {
+                  const hasNext =
+                    batchStart + 1 < segmentLen && cursor + 2 < MAX_BUFFER_SIZE ? 1 : 0;
+                  mod.compressAndGetAddress(
+                    0,
+                    LANES_LEFT,
+                    laneLen,
+                    segmentLen,
+                    batchStart,
+                    lanes,
+                    cursor,
+                    flushStartRel,
+                    MAX_PARALLEL,
+                    needXor ? 1 : 0,
+                    hasNext
+                  );
+                  addressReady = !!hasNext;
+                }
+                if (progress(LANES_LEFT * batchSize)) {
+                  // Async save/restore only keeps the input window; fused data-dependent addresses
+                  // are scratch state and must be recomputed after resume.
+                  addressReady = false;
+                  yield;
+                }
+                batchStart += batchSize;
+                cursor += batchSize;
               }
-
-              const remaining = segmentLen - batchStart;
-              const batchSize = Math.min(remaining, dataIndependent ? slots : 1);
-              const batchLen = batchSize * perBlock;
-
-              // A. Batch Load XOR Data
-              if (needXor) {
+              // Final Flush
+              const finalFlushLen = (cursor + 1 - 4) * perBlock;
+              if (finalFlushLen > 0) {
                 for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
-                  const offset = (l + chunk) * laneLen + s * segmentLen + batchStart;
-                  inputBlocksChunks[chunk].set(
-                    B.subarray(offset * perBlock, offset * perBlock + batchLen),
-                    wasmStart * perBlock
+                  const segOffset = (l + chunk) * laneLen + s * segmentLen;
+                  B.set(
+                    inputBlocksChunks[chunk].subarray(4 * perBlock, (cursor + 1) * perBlock),
+                    (segOffset + flushStartRel) * perBlock
                   );
                 }
-              }
-              // B. Generate Addresses
-              // Data-dependent mode prepares the next address inside the fused compress call below.
-              if (dataIndependent || !addressReady) {
-                // Pass flushStartRel to WASM
-                mod.getAddresses(
-                  0,
-                  LANES_LEFT,
-                  batchSize,
-                  laneLen,
-                  segmentLen,
-                  batchStart,
-                  lanes,
-                  cursor,
-                  flushStartRel,
-                  MAX_PARALLEL
-                );
-                addressReady = true;
-              }
-              // C. Cache Miss Loading
-              // Optimized: WASM handles dirty buffer, JS only does true misses
-              for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
-                for (let k = 0; k < batchSize; k++) {
-                  const currentPos = wasmStart + k;
-                  if (REF_INDICES[currentPos * MAX_PARALLEL + chunk] !== currentPos) continue;
-                  const val = INDICES[MAX_PARALLEL * k + chunk];
-                  REF_BLOCKS.set(
-                    B.subarray(perBlock * val, perBlock * (val + 1)),
-                    (currentPos * MAX_PARALLEL + chunk) * perBlock
-                  );
-                }
-              }
-              // D. Run WASM Kernel
-              if (dataIndependent) {
-                mod.compress(0, LANES_LEFT, batchSize, cursor, needXor ? 1 : 0, MAX_PARALLEL);
-              } else {
-                const hasNext = batchStart + 1 < segmentLen && cursor + 2 < MAX_BUFFER_SIZE ? 1 : 0;
-                mod.compressAndGetAddress(
-                  0,
-                  LANES_LEFT,
-                  laneLen,
-                  segmentLen,
-                  batchStart,
-                  lanes,
-                  cursor,
-                  flushStartRel,
-                  MAX_PARALLEL,
-                  needXor ? 1 : 0,
-                  hasNext
-                );
-                addressReady = !!hasNext;
-              }
-              if (progress(LANES_LEFT * batchSize)) {
-                // Async save/restore only keeps the input window; fused data-dependent addresses
-                // are scratch state and must be recomputed after resume.
-                addressReady = false;
-                yield;
-              }
-              batchStart += batchSize;
-              cursor += batchSize;
-            }
-            // Final Flush
-            const finalFlushLen = (cursor + 1 - 4) * perBlock;
-            if (finalFlushLen > 0) {
-              for (let chunk = 0; chunk < LANES_LEFT; chunk++) {
-                const segOffset = (l + chunk) * laneLen + s * segmentLen;
-                B.set(
-                  inputBlocksChunks[chunk].subarray(4 * perBlock, (cursor + 1) * perBlock),
-                  (segOffset + flushStartRel) * perBlock
-                );
               }
             }
           }
         }
+        for (let l = 0; l < p; l++)
+          for (let j = 0; j < perBlock; j++)
+            B_final[j] ^= B[perBlock * (laneLen * l + laneLen - 1) + j];
+        return Hp(B_final, dkLen);
+      } finally {
+        clean(BUF, H0, B_final, B, INDICES, REF_INDICES, REF_BLOCKS, INPUT_BLOCKS);
       }
-      const B_final = new Uint32Array(perBlock);
-      for (let l = 0; l < p; l++)
-        for (let j = 0; j < perBlock; j++)
-          B_final[j] ^= B[perBlock * (laneLen * l + laneLen - 1) + j];
-      const res = Hp(B_final, dkLen);
-      clean(...address_chunks, B_final, B, INDICES, REF_INDICES, REF_BLOCKS, INPUT_BLOCKS);
-      return res;
     },
     platform
   ) satisfies KDF<ArgonOpts>;
@@ -687,7 +690,7 @@ export function mkScrypt(
       // which used incorrect r: 1, p: 8. Also, the check seems to be a spec error:
       // https://www.rfc-editor.org/errata_search.php?rfc=7914
       const pow32 = Math.pow(2, 32);
-      if (N <= 1 || (N & (N - 1)) !== 0 || N > pow32) {
+      if (N <= 1 || N >= pow32 || (N & (N - 1)) !== 0) {
         throw new Error('Scrypt: N must be larger than 1, a power of 2, and less than 2^32');
       }
       if (p < 1 || p > ((pow32 - 1) * 32) / blockSize) {
@@ -713,14 +716,16 @@ export function mkScrypt(
       // Since it has only one iteration there is no reason to use async variant
       // The final PBKDF2 must use the same password even if a callback or yield mutates it.
       const pass = copyBytes(password);
+      let B: Uint8Array | undefined;
+      let V: Uint32Array | undefined;
+      const output = u32(mod.segments.output);
+      const x32 = u32(mod.segments.xorInput);
       try {
-        const B = _pbkdf2(pass, salt, { c: 1, dkLen: blockSize * p });
+        B = _pbkdf2(pass, salt, { c: 1, dkLen: blockSize * p });
         const B32 = u32(B);
 
         // Dimensions: P, r, 2*64
-        const V = u32(new Uint8Array(blockSize * N * maxP));
-        const output = u32(mod.segments.output);
-        const x32 = u32(mod.segments.xorInput);
+        V = u32(new Uint8Array(blockSize * N * maxP));
         const curState = output.subarray(0, maxP * blockSize32);
         let savedState32: Uint32Array | undefined;
         const progress = setup({
@@ -787,11 +792,11 @@ export function mkScrypt(
           // C. Final Result: Copy i32 (containing B final) back to B32
           copyFast32(B32, pIdx * blockSize32, i32, 0, parBlockSize);
         }
-        const res = _pbkdf2(pass, B, { c: 1, dkLen });
-        clean(B, V, output, x32);
-        return res;
+        return _pbkdf2(pass, B, { c: 1, dkLen });
       } finally {
-        clean(pass);
+        if (B) clean(B);
+        if (V) clean(V);
+        clean(output, x32, pass);
       }
     },
     platform

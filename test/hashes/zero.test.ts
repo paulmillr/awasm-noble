@@ -3,6 +3,7 @@ import { deepStrictEqual as eql, throws } from 'node:assert';
 import { Definitions as HashDefinitions } from '../../src/hashes.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
+import { WP } from '../../src/workers.ts';
 
 const SKIP = (k: string) => k === 'rc' || k === 'constants' || k.startsWith('_worker');
 const tmp = new Uint8Array(256);
@@ -103,5 +104,50 @@ for (const mode of ['hashes', 'XOF', 'initialization', 'initialization errors'])
       }
     }
   });
+
+if (!process.env.NO_THREADS) {
+  should('multi-half parallel hashes memory zeroized after use', async () => {
+    const zero = new Uint8Array(65536);
+    const big = new Uint8Array(6 * 1024 * 1024);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 37 + 11) & 0xff || 1;
+    const families = [
+      'sha256',
+      'sha512',
+      'sha3_256',
+      'blake2b',
+      'blake2s',
+      'blake3',
+      'sha1',
+      'ripemd160',
+      'md5',
+    ] as const;
+    await WP.waitOnline();
+    for (const name of families) (wasm_threads as any)[name].parallel([big.subarray(0, 32)]);
+    await WP.waitOnline();
+
+    for (const name of families) {
+      const def = HashDefinitions[name];
+      const fn = (wasm_threads as any)[name];
+      const mod = (await import(`../../src/targets/wasm_threads/${def.mod}.js`)).default({}, WP);
+      const bufLen: number = mod.segments.buffer.length;
+      const blockLen: number = def.def.blockLen;
+      const check = (tag: string) => {
+        for (const [pos, len] of ranges(mod.memory, mod.segments))
+          for (let i = pos; i < pos + len; i += zero.length) {
+            const size = Math.min(zero.length, pos + len - i);
+            eql(mod.memory.subarray(i, i + size), zero.subarray(0, size), `${tag}: offset ${i}`);
+          }
+      };
+      for (const n of [3, 16]) {
+        const maxBlocks = Math.floor(bufLen / (blockLen * n));
+        const halfBytes = ((maxBlocks >> 1) - 2) * blockLen;
+        const sz = Math.min(halfBytes + 137, big.length - n * 17);
+        const batch = Array.from({ length: n }, (_, i) => big.subarray(i * 17, i * 17 + sz));
+        fn.parallel(batch);
+        check(`${name}_wasm_threads(n=${n},sz=${sz})`);
+      }
+    }
+  });
+}
 
 should.runWhen(import.meta.url);

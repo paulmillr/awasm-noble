@@ -153,6 +153,9 @@ export function mkAsync<T extends any[], R>(
         if (!state) return;
         onRestore(state);
       },
+      cleanup: () => {
+        if (state) state.fill(0);
+      },
       nextTick: () => onNextTick(),
       onEnd: () => {
         // setup() can be skipped on explicit sync fast-paths.
@@ -255,25 +258,29 @@ export function mkAsync<T extends any[], R>(
   };
   res.async = async (...args: T) => {
     if (progressDepth) throw new Error(progressError);
-    const { setup, save, restore, onEnd, nextTick } = genSetup();
+    const { setup, save, restore, cleanup, onEnd, nextTick } = genSetup();
     const setupMode = setup as AsyncSetupMode;
     setupMode.isAsync = true;
     const g = cb(setupMode, ...args);
-    let r = g.next();
-    while (!r.done) {
-      save();
-      try {
-        await nextTick();
-      } catch (error) {
-        // Give the suspended generator a chance to release its private buffers.
-        g.return(undefined as R);
-        throw error;
+    try {
+      let r = g.next();
+      while (!r.done) {
+        save();
+        try {
+          await nextTick();
+        } catch (error) {
+          // Give the suspended generator a chance to release its private buffers.
+          g.return(undefined as R);
+          throw error;
+        }
+        restore();
+        r = g.next();
       }
-      restore();
-      r = g.next();
+      onEnd();
+      return r.value;
+    } finally {
+      cleanup();
     }
-    onEnd();
-    return r.value;
   };
   return res;
 }

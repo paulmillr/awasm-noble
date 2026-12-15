@@ -293,7 +293,13 @@ export const mkCipher = <Mod extends CipherMod>(
           while (pos < input.length) {
             const remaining = input.length - pos;
             const isLast = remaining <= maxBlocks * blockLen ? 1 : 0;
-            const blocks = isLast ? Math.ceil(remaining / blockLen) : maxBlocks;
+            // Keep at least one full block in the final chunk for multi-pass modes (e.g. AES-SIV
+            // S2V xorend) so messages > maxBlocks * blockLen never end with a 1..15 byte last chunk.
+            const blocks = isLast
+              ? Math.ceil(remaining / blockLen)
+              : maxBlocks > 1 && remaining - maxBlocks * blockLen < blockLen
+                ? maxBlocks - 1
+                : maxBlocks;
             const take = remaining < blocks * blockLen ? remaining : blocks * blockLen;
             const left = blocks * blockLen - take;
             if (take) copyFast(BUFFER, 0, input, pos, take);
@@ -618,6 +624,7 @@ export const mkCipher = <Mod extends CipherMod>(
         // clone() can reuse the captured stream state directly.
         // Re-running initCipher here only does setup work that clone immediately overwrites.
         this.disablePadding = from.disablePadding;
+        this.offsetUsed = from.offsetUsed;
         this.state = copyBytes(from.state);
         return;
       }
@@ -687,20 +694,24 @@ export const mkCipher = <Mod extends CipherMod>(
           this.offsetUsed = true;
         }
         if (holdLast) {
-          copyFast(this.buf, this.pos, data, 0, data.length);
-          this.pos += data.length;
-          while (this.pos >= blockLen * 2) {
-            const blocks = Math.min(maxBlocks, Math.floor((this.pos - blockLen) / blockLen));
-            const bytes = blocks * blockLen;
-            const off = nextOffset();
-            if (off) BUFFER.fill(0, 0, off);
-            copyFast(BUFFER, off, this.buf, 0, bytes);
-            runBlocks(this.dir, blocks, 0, 0, -1);
-            copyFast(out, outPos, BUFFER, off, bytes);
-            maxWritten = Math.max(maxWritten, off + bytes);
-            outPos += bytes;
-            this.buf.copyWithin(0, bytes, this.pos);
-            this.pos -= bytes;
+          while (msgPos < data.length) {
+            const take = Math.min(this.buf.length - this.pos, data.length - msgPos);
+            copyFast(this.buf, this.pos, data, msgPos, take);
+            this.pos += take;
+            msgPos += take;
+            while (this.pos >= blockLen * 2) {
+              const blocks = Math.min(maxBlocks, Math.floor((this.pos - blockLen) / blockLen));
+              const bytes = blocks * blockLen;
+              const off = nextOffset();
+              if (off) BUFFER.fill(0, 0, off);
+              copyFast(BUFFER, off, this.buf, 0, bytes);
+              runBlocks(this.dir, blocks, 0, 0, -1);
+              copyFast(out, outPos, BUFFER, off, bytes);
+              maxWritten = Math.max(maxWritten, off + bytes);
+              outPos += bytes;
+              this.buf.copyWithin(0, bytes, this.pos);
+              this.pos -= bytes;
+            }
           }
           this._saveState();
           return out.subarray(0, outPos);
@@ -877,6 +888,7 @@ export const mkCipher = <Mod extends CipherMod>(
         if (dst.state.length !== this.state.length) throw new Error('wrong state length');
         copyFast(dst.state, 0, this.state, 0, this.state.length);
         dst.disablePadding = this.disablePadding;
+        dst.offsetUsed = this.offsetUsed;
       }
       dst.finished = !!this.finished;
       dst.destroyed = !!this.destroyed;

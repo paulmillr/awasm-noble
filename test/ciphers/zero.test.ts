@@ -3,6 +3,7 @@ import { MODULES } from '../../src/modules/index.ts';
 import { Definitions as CipherDefinitions } from '../../src/ciphers.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
+import { WP } from '../../src/workers.ts';
 
 const CIPHER_MODS = Object.keys(MODULES).filter((k) => {
   const fn = MODULES[k as keyof typeof MODULES].fn;
@@ -79,5 +80,63 @@ should('ciphers memory zeroized after use', async () => {
   }
   if (leaks.length) throw new Error(leaks.join('\n'));
 });
+
+if (!process.env.NO_THREADS) {
+  should('ciphers multi-half threaded memory zeroized after use', async () => {
+    await WP.waitOnline();
+    const big = new Uint8Array(3 * 1024 * 1024 + 17);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 29 + 5) & 0xff || 1;
+    const key = big.subarray(0, 32);
+    const names = [
+      'chacha20',
+      'chacha20poly1305',
+      'xsalsa20poly1305',
+      'ecb',
+      'cbc',
+      'ctr',
+      'gcm',
+      'gcmsiv',
+      'aessiv',
+    ] as const;
+    for (const name of names) {
+      const def = CipherDefinitions[name].def;
+      const fn = (wasm_threads as any)[name];
+      const nonce =
+        def.nonceLength === undefined ? undefined : big.subarray(64, 64 + def.nonceLength);
+      const ctx = nonce === undefined ? fn(key) : fn(key, nonce);
+      // Warm/install then run > 2.5 MiB double-buffered encrypt + decrypt.
+      ctx.encrypt(big.subarray(0, 32));
+    }
+    await WP.waitOnline();
+    const leaks: string[] = [];
+    for (const name of names) {
+      const entry = CipherDefinitions[name];
+      const fn = (wasm_threads as any)[name];
+      const nonce =
+        entry.def.nonceLength === undefined
+          ? undefined
+          : big.subarray(64, 64 + entry.def.nonceLength);
+      const ctx = nonce === undefined ? fn(key) : fn(key, nonce);
+      const enc = ctx.encrypt(big);
+      ctx.decrypt(enc);
+      const curMod = (await import(`../../src/targets/wasm_threads/${entry.mod}.js`)).default(
+        {},
+        WP
+      );
+      for (const [pos, len] of ranges(curMod.memory, curMod.segments)) {
+        for (let i = pos, end = pos + len; i < end; i++) {
+          if (curMod.memory[i] !== 0) {
+            leaks.push(
+              `non zero memory after multi-half: ${name}_wasm_threads, ${i} value=${curMod.memory[i]}`
+            );
+            break;
+          }
+        }
+        if (leaks.length >= 16) break;
+      }
+    }
+    if (leaks.length) throw new Error(leaks.join('\n'));
+  });
+}
 
 should.runWhen(import.meta.url);

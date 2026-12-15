@@ -155,7 +155,8 @@ function digestFn() {
     );
 }
 
-export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
+export function genSha1<T extends UnsignedType>(type: T, opts?: { chunks?: number }) {
+  const bufChunks = opts?.chunks ?? CHUNKS;
   const rounds = 80;
   const counterLen = 8;
   const memType = toGeneric<UnsignedType, T>(type);
@@ -200,7 +201,7 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
   };
   const mod = new Module('sha1')
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 5) }))
-    .mem('buffer', array(memType, { swapEndianness: true }, CHUNKS, 16))
+    .mem('buffer', array(memType, { swapEndianness: true }, bufChunks, 16))
     .use(padCounter(type, counterLen, 16, 5))
     .fn('_sha1Block', ['u32', 'u32', 'u32'], 'void', (f, stateIdx, bufIdx, blocks) => {
       if (!f.flags.native64bit) return;
@@ -324,9 +325,9 @@ export function genSha1<T extends UnsignedType>(type: T, _opts: undefined) {
 
 export function genSha2<T extends UnsignedType>(
   type: T,
-  opts: { K: any; rounds: number; shifts: number[] }
+  opts: { K: any; rounds: number; shifts: number[]; chunks?: number }
 ) {
-  const { K: K2, rounds, shifts } = opts;
+  const { K: K2, rounds, shifts, chunks: bufChunks = CHUNKS } = opts;
   const is32 = type.startsWith('u32');
   const counterLen = is32 ? 8 : 16;
   const memType = toGeneric<UnsignedType, T>(type);
@@ -368,7 +369,7 @@ export function genSha2<T extends UnsignedType>(
   const mod = new Module('sha2')
     .mem('constants', array(memType, {}, rounds))
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 8) }))
-    .mem('buffer', array(memType, { swapEndianness: true }, CHUNKS, 16))
+    .mem('buffer', array(memType, { swapEndianness: true }, bufChunks, 16))
     .use(padCounter(type, counterLen, 16, 8))
     .fn('_initK', [], 'void', (f) => {
       if (!f.flags.native64bit) return;
@@ -773,8 +774,11 @@ function keccakBlockLenCb<T>(
   }) as T[];
 }
 
-export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: number }) {
-  const { rounds } = opts;
+export function genKeccak<T extends UnsignedType>(
+  type: T,
+  opts: { rounds: number; chunks?: number }
+) {
+  const { rounds, chunks: bufChunks = CHUNKS } = opts;
   // separate function for 12 rounds?
   const memType = toGeneric<UnsignedType, T>(type);
   const mod = new Module('keccakF24')
@@ -787,7 +791,7 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
       })
     )
     // NOTE: we cannot use nd-array here, since chunk size depends on blockLen
-    .mem('buffer', array(memType, {}, CHUNKS * 25))
+    .mem('buffer', array(memType, {}, bufChunks * 25))
     .fn('initKeccak', [], 'void', (f) => {
       const { u64 } = f.types;
       // Lazy-init rc once per module instance (SHA3_IOTA[0] === 1n !== 0n; reset does not clear rc).
@@ -956,7 +960,8 @@ export function genKeccak<T extends UnsignedType>(type: T, opts: { rounds: numbe
   return mod;
 }
 
-export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
+export function genRipemd<T extends UnsignedType>(type: T, opts?: { chunks?: number }) {
+  const bufChunks = opts?.chunks ?? CHUNKS;
   const counterLen = 8;
   const memType = toGeneric<UnsignedType, T>(type);
   const ripemdBlock = <G = unknown>(
@@ -1029,7 +1034,7 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
       })
     )
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 5) }))
-    .mem('buffer', array(memType, {}, CHUNKS, 16))
+    .mem('buffer', array(memType, {}, bufChunks, 16))
     .use(padCounter(type, counterLen, 16, 5, true))
     .fn('_initRmdK', [], 'void', (f) => {
       if (!f.flags.nativeSIMD) return;
@@ -1187,7 +1192,8 @@ export function genRipemd<T extends UnsignedType>(type: T, _opts: undefined) {
   return mod;
 }
 
-export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
+export function genMd5<T extends UnsignedType>(type: T, opts?: { chunks?: number }) {
+  const bufChunks = opts?.chunks ?? CHUNKS;
   const rounds = 64;
   const counterLen = 8;
   const memType = toGeneric<UnsignedType, T>(type);
@@ -1228,7 +1234,7 @@ export function genMd5<T extends UnsignedType>(type: T, _opts: undefined) {
   const mod = new Module('md5')
     .mem('constants', array('u32', {}, 64))
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 4) }))
-    .mem('buffer', array(memType, {}, CHUNKS, 16))
+    .mem('buffer', array(memType, {}, bufChunks, 16))
     .use(padCounter(type, counterLen, 16, 4, true))
     .fn('_initMd5K', [], 'void', (f) => {
       if (!f.flags.nativeSIMD) return;
@@ -1471,9 +1477,9 @@ function blakeRolledRound<N extends UnsignedType, G = unknown>(
 
 export function genBlake2<T extends UnsignedType>(
   type: T,
-  opts: { rounds: number; shifts: number[]; IV: any }
+  opts: { rounds: number; shifts: number[]; IV: any; chunks?: number }
 ) {
-  const { rounds, shifts, IV } = opts;
+  const { rounds, shifts, IV, chunks: bufChunks = CHUNKS } = opts;
   const S = constants.BSIGMA;
   const memType = toGeneric<UnsignedType, T>(type);
   const mod = new Module('blake2')
@@ -1483,7 +1489,7 @@ export function genBlake2<T extends UnsignedType>(
       struct({ salt: array(memType, {}, 2), personalization: array(memType, {}, 2) })
     )
     .batchMem('state', struct({ counter: 'u64', state: array(memType, {}, 8) }))
-    .mem('buffer', array(memType, {}, CHUNKS, 16))
+    .mem('buffer', array(memType, {}, bufChunks, 16))
     .fn('_initB2Sigma', [], 'void', (f) => {
       if (!f.flags.nativeSIMD) return;
       const { u32 } = f.types;
@@ -1727,7 +1733,10 @@ export function genBlake2<T extends UnsignedType>(
   return mod;
 }
 
-export function genBlake3(_type: TypeName, _opts = {}) {
+export function genBlake3(_type: TypeName, opts: { chunks?: number } = {}) {
+  const bufChunks = opts.chunks ?? CHUNKS;
+  if (bufChunks % 16 !== 0 || bufChunks < 16)
+    throw new RangeError(`blake3 chunks must be a positive multiple of 16, got ${bufChunks}`);
   // Blake3 is actually 3 hashes:
   // - block hash: we have generic hash for up to 1kb blocks which just processes them
   //     - basically faster blake2s
@@ -1774,10 +1783,10 @@ export function genBlake3(_type: TypeName, _opts = {}) {
         stack: array('u32', {}, 64, 8),
       })
     )
-    .mem('buffer', array('u32', {}, CHUNKS / 16, 16, 16)) // 16 * 16 * 4 = 1024 (1kb)
+    .mem('buffer', array('u32', {}, bufChunks / 16, 16, 16)) // 16 * 16 * 4 = 1024 (1kb)
     // If everything is parallel and there is 1 block per parallel message,
     // each block produces 1 stack entry.
-    .mem('stackBuffer', array('u32', {}, CHUNKS, 8)) // up to 16 stack elm per 1kb of buffer
+    .mem('stackBuffer', array('u32', {}, bufChunks, 8)) // up to 16 stack elm per 1kb of buffer
     // Shared scalar 7-round BLAKE3 permutation used by compress, compressParents, digestShort, and scalar tails.
     .fn('_b3Perm', u32x32, u32x16, (f, ...args) => {
       const { u32: T } = f.types;
@@ -1808,7 +1817,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
             )
           );
           const used = T.select(last, T.sub(len, T.shl(i, 6)), T.const(blockLen));
-          const msg = f.memory.buffer.reshape(CHUNKS, 16)[T.add(pos, i)].get();
+          const msg = f.memory.buffer.reshape(bufChunks, 16)[T.add(pos, i)].get();
           const V = f.flags.native64bit
             ? (f.functions._b3Perm.call(
                 ...([...cv, ...iv.slice(0, 4), counter, high, used, flags, ...msg] as any)
@@ -1823,7 +1832,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
               );
           return [V.slice(0, 8).map((v, j) => T.xor(v, V[8 + j]))];
         });
-        f.memory.buffer.reshape(CHUNKS * 2, 8)[out].set(cv);
+        f.memory.buffer.reshape(bufChunks * 2, 8)[out].set(cv);
       }
     )
     .fn('single', ['u32'], 'void', (f, len) => {
@@ -1845,7 +1854,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
             Array(16).fill(zero)
           );
           f.memory.buffer
-            .reshape(CHUNKS * 2, 8)[0]
+            .reshape(bufChunks * 2, 8)[0]
             .set(V.slice(0, 8).map((v, i) => T.xor(v, V[8 + i])));
         },
         () => {
@@ -1883,7 +1892,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
                 return [];
               });
               f.ifElse(T.and(n, T.const(1)), [], () => {
-                const buffer = f.memory.buffer.reshape(CHUNKS * 2, 8);
+                const buffer = f.memory.buffer.reshape(bufChunks * 2, 8);
                 buffer[pairs].set(buffer[T.sub(n, T.const(1))].get());
               });
               return [n];
@@ -2731,7 +2740,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
       if (!f.flags.native64bit) return;
       const { u32: T } = f.types;
       const { CHUNK_START, CHUNK_END, ROOT } = constants.B3_Flags;
-      const buf0 = f.memory.buffer.reshape(CHUNKS, 16)[0];
+      const buf0 = f.memory.buffer.reshape(bufChunks, 16)[0];
       buf0
         .as8()
         .range(len, T.sub(T.const(64), len))
@@ -2751,7 +2760,7 @@ export function genBlake3(_type: TypeName, _opts = {}) {
         ] as any)
       ) as Val<'u32'>[];
       f.memory.buffer
-        .reshape(CHUNKS * 2, 8)[0]
+        .reshape(bufChunks * 2, 8)[0]
         .set(V.slice(0, 8).map((v, i) => T.xor(v, V[8 + i])));
     });
   return mod;

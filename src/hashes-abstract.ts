@@ -165,7 +165,7 @@ const checkParallelOutput = <Opts>(
   const length = Object.hasOwn(raw, 'dkLen') ? raw.dkLen : undefined;
   if (length !== undefined) anumber(length, 'opts.dkLen');
   if (raw.outPos !== undefined) anumber(raw.outPos, 'opts.outPos');
-  const dkLen = (length === undefined ? outputLen : length) | 0;
+  const dkLen = length === undefined ? outputLen : length;
   if (!canXOF && dkLen > outputLen)
     throw new RangeError(`"opts.dkLen" expected <= ${outputLen}, got ${dkLen}`);
   if (Array.isArray(raw.out)) {
@@ -178,7 +178,7 @@ const checkParallelOutput = <Opts>(
   }
   if (raw.out !== undefined) abytes(raw.out, undefined, 'output');
   const out = raw.out || new Uint8Array(dkLen * count);
-  const outPos = (raw.outPos === undefined ? 0 : raw.outPos) | 0;
+  const outPos = raw.outPos === undefined ? 0 : raw.outPos;
   if (outPos < 0 || outPos + dkLen * count > out.length)
     throw new RangeError('out/outPos too small');
   const slices: Uint8Array[] = [];
@@ -574,7 +574,7 @@ export function mkHash<Mod extends HashMod, Opts>(
       let streamOutputLen = outputLen;
       if (length !== undefined) {
         anumber(length, 'opts.dkLen');
-        streamOutputLen = length | 0;
+        streamOutputLen = length;
         if (!canXOF && streamOutputLen > outputLen)
           throw new RangeError(`"opts.dkLen" expected <= ${outputLen}, got ${streamOutputLen}`);
       }
@@ -642,8 +642,8 @@ export function mkHash<Mod extends HashMod, Opts>(
         let written = 0;
         while (written < take) {
           const cur = parts[idx];
-          const rem = (cur.length - off) | 0;
-          const n = (take - written < rem ? take - written : rem) | 0;
+          const rem = cur.length - off;
+          const n = take - written < rem ? take - written : rem;
           copyFast(BUFFER, written, cur, off, n);
           written += n;
           off += n;
@@ -683,7 +683,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           // No more message input: do a normal finalization over an empty tail.
           // Keep 'left' consistent with the wrapper contract for take=0: left=0.
           const padBlocks = padding(0, blocks * blockLen, maxBlocks, 0, blockLen, suffix);
-          for (let j = 0; j < chunkLen; j++) {
+          for (let j = 1; j < chunkLen; j++) {
             const pb2 = padding(j, blocks * blockLen, maxBlocks, 0, blockLen, suffix);
             if (pb2 !== padBlocks) throw new Error('different padding across batch');
           }
@@ -807,13 +807,13 @@ export function mkHash<Mod extends HashMod, Opts>(
       if (raw.outPos !== undefined) anumber(raw.outPos, 'opts.outPos');
       if (raw.out !== undefined) abytes(raw.out, undefined, 'output');
       if (bytes !== undefined) anumber(bytes, 'xof.bytes');
-      let dkLen = bytes !== undefined ? bytes : (length === undefined ? defaultLen : length) | 0;
+      const dkLen = bytes !== undefined ? bytes : length === undefined ? defaultLen : length;
       // Old awasm hash output opts intentionally allow requesting a shorter fixed digest, but
       // must reject oversize lengths instead of silently clamping or zero-extending the tail.
       if (!canXOF && dkLen > outputLen)
         throw new RangeError(`"opts.dkLen" expected <= ${outputLen}, got ${dkLen}`);
       const out = raw.out || new Uint8Array(dkLen);
-      const outPos = (raw.outPos === undefined ? 0 : raw.outPos) | 0;
+      const outPos = raw.outPos === undefined ? 0 : raw.outPos;
       if (outPos < 0 || outPos + dkLen > out.length) throw new RangeError('out/outPos too small');
       return { dkLen, out: out as Uint8Array, outPos } as {
         dkLen: number;
@@ -826,8 +826,8 @@ export function mkHash<Mod extends HashMod, Opts>(
       checked: ReturnType<typeof checkOutputOpts> = checkOutputOpts(o)
     ): { maxWritten: number; out: Uint8Array } {
       const { dkLen, out, outPos } = checked as ReturnType<typeof checkOutputOpts>;
-      const batch = chunks | 0;
-      const blocksTotal = ((dkLen + outBlockLen - 1) / outBlockLen) | 0; // ceil div
+      const batch = Math.min(chunks, maxOutBlocks);
+      const blocksTotal = Math.ceil(dkLen / outBlockLen);
       let produced = 0,
         blocksLeft = blocksTotal;
       let maxWritten = 0;
@@ -855,8 +855,8 @@ export function mkHash<Mod extends HashMod, Opts>(
       const chunks = maxOutBlocks;
       const { dkLen, out } = checked as ParallelOutput;
       let maxWritten = 0;
-      const batch = chunks | 0;
-      const blocksTotal = ((dkLen + outBlockLen - 1) / outBlockLen) | 0; // ceil div
+      const batch = chunks;
+      const blocksTotal = Math.ceil(dkLen / outBlockLen);
       let produced = 0,
         blocksLeft = blocksTotal;
       while (blocksLeft > 0) {
@@ -1006,11 +1006,10 @@ export function mkHash<Mod extends HashMod, Opts>(
             copyFast(this.buf, 0, BUFFER, 0, outBlockLen);
             this.pos = 0;
           }
-          const take =
-            (outBlockLen - this.pos < bytes - pos ? outBlockLen - this.pos : bytes - pos) | 0;
-          copyFast(out, (outPos + pos) | 0, this.buf, this.pos, take);
-          this.pos = (this.pos + take) | 0;
-          pos = (pos + take) | 0;
+          const take = outBlockLen - this.pos < bytes - pos ? outBlockLen - this.pos : bytes - pos;
+          copyFast(out, outPos + pos, this.buf, this.pos, take);
+          this.pos += take;
+          pos += take;
         }
         this.saveState();
         reset(0, 1, maxWritten, outBlockLen, maxOutBlocks);
@@ -1116,21 +1115,31 @@ export function mkHash<Mod extends HashMod, Opts>(
       }
       if (opts === undefined) opts = {} as MergeOpts<Opts, OutputOpts>;
       const outChecked = checkOutputOpts(opts);
-      const { blocks } = initHash(opts, true);
-      processMessage(msg, blocks);
-      const { out: res, maxWritten } = processOutput(opts, outChecked);
-      reset(0, 1, maxWritten, outBlockLen, maxOutBlocks);
-      return res;
+      let written = BUFFER.length;
+      try {
+        const { blocks } = initHash(opts, true);
+        processMessage(msg, blocks);
+        const { out: res, maxWritten } = processOutput(opts, outChecked);
+        written = maxWritten;
+        return res;
+      } finally {
+        reset(0, 1, written, outBlockLen, maxOutBlocks);
+      }
     };
     const chunksSync = (parts: Uint8Array[], opts = {} as Opts & OutputOpts) => {
       if (!Array.isArray(parts)) throw new Error('expected array of messages');
       for (const p of parts) abytes(p);
       const outChecked = checkOutputOpts(opts);
-      const { blocks } = initHash(opts, true);
-      processMessages(parts, blocks);
-      const { out: res, maxWritten } = processOutput(opts, outChecked);
-      reset(0, 1, maxWritten, outBlockLen, maxOutBlocks);
-      return res;
+      let written = BUFFER.length;
+      try {
+        const { blocks } = initHash(opts, true);
+        processMessages(parts, blocks);
+        const { out: res, maxWritten } = processOutput(opts, outChecked);
+        written = maxWritten;
+        return res;
+      } finally {
+        reset(0, 1, written, outBlockLen, maxOutBlocks);
+      }
     };
     const parallelSync = (chunks: Uint8Array[], opts = {} as Opts & HashParallelOpts) => {
       if (!Array.isArray(chunks)) throw new Error('expected array of messages');
@@ -1178,20 +1187,25 @@ export function mkHash<Mod extends HashMod, Opts>(
         }
         const groupMaxBlocks = Math.floor(BUFFER.length / (blockLen * groupLen));
         const groupMaxOutBlocks = Math.floor(BUFFER.length / (outBlockLen * groupLen));
-        let blocks = 0;
-        if (init) {
-          reset(0, groupLen, 0, outBlockLen, groupMaxOutBlocks);
-          const i = initialize(groupMaxBlocks, opts as any, true);
-          if (i && i.blocks !== undefined) blocks = i.blocks;
-          // Initialization may hash internally; clone its result before processing any lane.
-          for (let j = 1; j < groupLen; j++) {
-            copyFast(STATE_CHUNKS[j], 0, STATE_CHUNKS[0], 0, STATE_CHUNKS[0].length);
-            copyFast(BUFFER, j * groupMaxBlocks * blockLen, BUFFER, 0, blocks * blockLen);
+        let written = groupMaxBlocks * blockLen;
+        try {
+          let blocks = 0;
+          if (init) {
+            reset(0, groupLen, 0, outBlockLen, groupMaxOutBlocks);
+            const i = initialize(groupMaxBlocks, opts as any, true);
+            if (i && i.blocks !== undefined) blocks = i.blocks;
+            // Initialization may hash internally; clone its result before processing any lane.
+            for (let j = 1; j < groupLen; j++) {
+              copyFast(STATE_CHUNKS[j], 0, STATE_CHUNKS[0], 0, STATE_CHUNKS[0].length);
+              copyFast(BUFFER, j * groupMaxBlocks * blockLen, BUFFER, 0, blocks * blockLen);
+            }
           }
+          processMessageParallel(chunks, i, groupLen, blocks, groupMaxBlocks);
+          const { maxWritten } = processOutputParallel(groupLen, groupMaxOutBlocks, outChecked, i);
+          written = maxWritten;
+        } finally {
+          reset(0, groupLen, written, outBlockLen, groupMaxOutBlocks);
         }
-        processMessageParallel(chunks, i, groupLen, blocks, groupMaxBlocks);
-        const { maxWritten } = processOutputParallel(groupLen, groupMaxOutBlocks, outChecked, i);
-        reset(0, groupLen, maxWritten, outBlockLen, groupMaxOutBlocks);
       }
       return outChecked.out;
     };

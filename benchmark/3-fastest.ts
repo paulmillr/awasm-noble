@@ -1,3 +1,4 @@
+import { deepStrictEqual as eql } from 'node:assert';
 import * as wasm_threads from '../src/targets/wasm_threads/index.ts';
 import { WP } from '../src/workers.ts';
 
@@ -72,6 +73,7 @@ async function main_threads() {
       const mib = data.byteLength / (1024 * 1024);
       const minMs = bufName === '100mb' ? 0 : bufName === '10mb' ? 80 : 25;
       const maxRuns = bufName === '100mb' ? 3 : bufName === '10mb' ? 5 : 2000;
+      const ref = hash(data);
       for (const chunk of CHUNKS_) {
         if (bufName === '100mb' && chunk > 16) continue;
         const input = Array(chunk).fill(data);
@@ -82,6 +84,10 @@ async function main_threads() {
           minMs,
           maxRuns
         );
+        // Verify correctness outside the timed loop (catches silent parallel/bufOff regressions).
+        eql(res!.length, chunk, `${hashName} ${chunk}x ${bufName}: output length`);
+        eql(res![0], ref, `${hashName} ${chunk}x ${bufName}: lane 0 mismatch`);
+        eql(res![chunk - 1], ref, `${hashName} ${chunk}x ${bufName}: last lane mismatch`);
         const perSec = Math.round((SECOND * mib * chunk) / num);
         console.log(`${perSec},${hashName},${chunk}x,${bufName}`);
       }

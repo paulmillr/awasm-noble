@@ -628,7 +628,8 @@ export const genSalsaAead = (type: TypeName, opts: { rounds: number }) => {
       f.functions.process.call(u32.const(0), blocks, u32.const(1), isLast, left);
       f.memory.state.counter.mut.add(u64.fromN('u32', blocks));
       // Zero padded tail before MAC so AEAD uses 0x00 pad, not keystream.
-      zeroTail(f, base, bytes, isLast, left);
+      const tail = u32.select(u32.gt(left, base), u32.sub(left, base), u32.const(0));
+      zeroTail(f, base, bytes, isLast, tail);
       f.ifElse(hasOffset, [], () => {
         shiftSet.set(u32.const(0));
       });
@@ -644,7 +645,8 @@ export const genSalsaAead = (type: TypeName, opts: { rounds: number }) => {
       f.ifElse(hasOffset, [], () => {
         shiftSet.set(u32.const(0));
       });
-      zeroTail(f, base, bytes, isLast, left);
+      const tail = u32.select(u32.gt(left, base), u32.sub(left, base), u32.const(0));
+      zeroTail(f, base, bytes, isLast, tail);
       macUpdate(f, base, bytes, true);
       f.functions.process.call(u32.const(0), blocks, u32.const(1), isLast, left);
       f.memory.state.counter.mut.add(u64.fromN('u32', blocks));
@@ -2369,7 +2371,7 @@ export const genAesGcm = (_type: TypeName, _opts: {}) => {
       f.ifElse(u32.and(isLast, u32.ne(left, u32.const(0))), [], () => {
         const buf8 = f.memory.buffer.as8('u8');
         const start = u32.sub(u32.mul(blocks, u32.const(AES_BLOCK_LEN)), left);
-        buf8.range(start, u32.add(start, left)).fill(0);
+        buf8.range(start, left).fill(0);
       });
     })
     .use(ghashParallelOps('ghash', AES_BLOCKS))
@@ -2534,7 +2536,7 @@ export const genAesGcm = (_type: TypeName, _opts: {}) => {
         f.ifElse(u32.and(isLast, u32.ne(left, u32.const(0))), [], () => {
           const buf8 = f.memory.buffer.as8('u8');
           const start = u32.sub(u32.mul(u32.add(bufOff, blocks), u32.const(AES_BLOCK_LEN)), left);
-          buf8.range(start, u32.add(start, left)).fill(0);
+          buf8.range(start, left).fill(0);
         });
         f.functions._ghashBlocks.call(bufOff, blocks);
       }
@@ -2604,7 +2606,7 @@ export const genAesGcmSiv = (_type: TypeName, _opts: {}) => {
       f.ifElse(u32.and(isLast, u32.ne(left, u32.const(0))), [], () => {
         const buf8 = f.memory.buffer.as8('u8');
         const start = u32.sub(u32.mul(blocks, u32.const(AES_BLOCK_LEN)), left);
-        buf8.range(start, u32.add(start, left)).fill(0);
+        buf8.range(start, left).fill(0);
       });
       f.functions._ghashBlocks.call(u32.const(0), blocks);
     })
@@ -2785,7 +2787,7 @@ const sivBlocks = (
   const l = u32.select(isEmpty, u32.const(AES_BLOCK_LEN), left);
   f.ifElse(isEmpty, [], () => {
     buffer8[0].set(u32.castTo('u8', u32.const(0x80)));
-    buffer8.range(u32.const(1), u32.const(16)).fill(0);
+    buffer8.range(u32.const(1), u32.const(AES_BLOCK_LEN - 1)).fill(0);
   });
   const lastIdx = u32.sub(bcount, u32.const(1));
   const hasLast = u32.and(isLast, u32.ne(bcount, u32.const(0)));
@@ -2883,7 +2885,7 @@ export const genAesSiv = (_type: TypeName, _opts: {}) => {
         if (kind === 'pad') {
           const buffer8 = f.memory.buffer.as8('u8');
           buffer8[a0].set(u32.castTo('u8', u32.const(0x80)));
-          buffer8.range(u32.add(a0, u32.const(1)), u32.add(a0, a2)).fill(0);
+          buffer8.range(u32.add(a0, u32.const(1)), u32.sub(a2, u32.const(1))).fill(0);
           return;
         }
         const bcount = a0;
@@ -2940,7 +2942,7 @@ export const genAesSiv = (_type: TypeName, _opts: {}) => {
             }
           });
           buffer8[start].set(u32.castTo('u8', u32.const(0x80)));
-          buffer8.range(u32.add(start, u32.const(1)), u32.add(start, l)).fill(0);
+          buffer8.range(u32.add(start, u32.const(1)), u32.sub(l, u32.const(1))).fill(0);
           f.ifElse(u32.eq(isMulti, u32.const(0)), [], () => {
             tmp8.range(0, 16).set(d8.get());
             cmacDbl(f, tmp);

@@ -1,4 +1,5 @@
 import bench from '@paulmillr/jsbt/benchmark.js';
+import { deepStrictEqual as eql } from 'node:assert';
 import * as wasm_threads from '../src/targets/wasm_threads/index.ts';
 import { WP } from '../src/workers.ts';
 
@@ -27,8 +28,8 @@ const BUFFERS = {
 };
 
 async function main_threads() {
-  const CHUNKS = 48;
-  const data = BUFFERS['1mb'];
+  const CHUNKS = 128;
+  const data = BUFFERS['10mb'];
   const opts = { bytes: data.byteLength * CHUNKS };
   const cdata = BUFFERS['10mb'];
   const copts = { bytes: cdata.byteLength };
@@ -48,29 +49,54 @@ async function main_threads() {
     await libs.sha256.parallel(chunks);
     await chacha20poly1305(key, n12).encrypt(cdata);
   }
+  const verifyHash = (title: string, hash: any, parts: Uint8Array[]) => {
+    const ref = hash(parts[0]);
+    const got = hash.parallel(parts);
+    eql(got.length, parts.length, `${title}: parallel output length`);
+    eql(got[0], ref, `${title}: lane 0 mismatch`);
+    eql(got[got.length - 1], ref, `${title}: last lane mismatch`);
+  };
+  const verifyCipher = (
+    title: string,
+    make: () => { encrypt(m: Uint8Array): Uint8Array; decrypt(c: Uint8Array): Uint8Array }
+  ) => {
+    const ct = make().encrypt(cdata);
+    eql(make().decrypt(ct), cdata, `${title}: encrypt/decrypt round-trip mismatch`);
+  };
   console.log(`# hashes, input: ${CHUNKS}x1mb, +threads`);
   for (const title of hashes) {
     const hash = libs[title];
+    verifyHash(title, hash, chunks);
     await bench(title, () => hash.parallel(chunks), opts);
   }
+  verifyHash(`blake3 ${CHUNKS}x1mb`, libs.blake3, chunks);
   await bench(`blake3 ${CHUNKS}x1mb`, () => libs.blake3.parallel(chunks), opts);
   const b3buf = [BUFFERS['1gb']];
+  verifyHash('blake3 1x1gb', libs.blake3, b3buf);
   await bench('blake3 1x1gb', () => libs.blake3.parallel(b3buf), {
     bytes: b3buf[0].byteLength,
   });
   const hashes2 = ['ripemd160', 'md5', 'sha1'];
   for (const title of hashes2) {
     const hash = libs[title];
+    verifyHash(title, hash, chunks);
     await bench(title, () => hash.parallel(chunks), opts);
   }
 
   console.log(`# ciphers, input: 10mb, +threads`);
+  verifyCipher('chacha20poly1305', () => chacha20poly1305(key, n12));
   await bench('chacha20poly1305', () => chacha20poly1305(key, n12).encrypt(cdata), copts);
+  verifyCipher('aes-gcm-256', () => gcm(key, n12));
   await bench('aes-gcm-256', () => gcm(key, n12).encrypt(cdata), copts);
+  verifyCipher('aes-gcm-siv-256', () => gcmsiv(key, n12));
   await bench('aes-gcm-siv-256', () => gcmsiv(key, n12).encrypt(cdata), copts);
+  verifyCipher('chacha20', () => chacha20(key, n12));
   await bench('chacha20', () => chacha20(key, n12).encrypt(cdata), copts);
+  verifyCipher('aes-ecb-256', () => ecb(key));
   await bench('aes-ecb-256', () => ecb(key).encrypt(cdata), copts);
+  verifyCipher('aes-cbc-256', () => cbc(key, n16));
   await bench('aes-cbc-256', () => cbc(key, n16).encrypt(cdata), copts);
+  verifyCipher('aes-ctr-256', () => ctr(key, n16));
   await bench('aes-ctr-256', () => ctr(key, n16).encrypt(cdata), copts);
 }
 
