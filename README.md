@@ -12,18 +12,21 @@ Auditable WASM implementation of cryptographic hashes & ciphers.
 - 🦘 Includes SHA, RIPEMD, BLAKE, PBKDF, Scrypt, Argon2, Salsa, ChaCha, AES
 - 🪶 Lightweight: unused code is excluded from your builds
 
-### This library belongs to _awasm_
+### This library belongs to _noble_ cryptography
 
-> **awasm** — high-security, auditable WASM packages
+> **noble-cryptography** — high-security, easily auditable set of contained cryptographic libraries and tools.
 
-- **Reproducible builds:** deterministic cross-platform builds
-- **Auditable compiler:** reasonably small JS-to-WASM compiler
-- **Synchronous execution:** with optional async variant
-- Minimal deps, PGP-signed releases and transparent NPM builds
+- Zero or minimal dependencies
+- PGP-signed releases and transparent NPM builds
 - All libraries:
-  [awasm-noble](https://github.com/paulmillr/awasm-noble),
-  [awasm-compiler](https://github.com/paulmillr/awasm-compiler)
-- [Check out the homepage](https://paulmillr.com/awasm/) for motivation behind the project
+  [ciphers](https://github.com/paulmillr/noble-ciphers),
+  [curves](https://github.com/paulmillr/noble-curves),
+  [hashes](https://github.com/paulmillr/noble-hashes),
+  [post-quantum](https://github.com/paulmillr/noble-post-quantum),
+  5kb [secp256k1](https://github.com/paulmillr/noble-secp256k1) /
+  [ed25519](https://github.com/paulmillr/noble-ed25519), wasm [awasm-noble](https://github.com/paulmillr/awasm-noble)
+- [Check out the homepage](https://paulmillr.com/noble/)
+  for reading resources, documentation, and apps built with noble
 
 ## Usage
 
