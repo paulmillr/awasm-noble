@@ -215,6 +215,10 @@ await sha256.stream(new Blob([new Uint8Array([1, 2, 3])]).stream(), {
 
 For best performance: use chunks for <1kb messages. Use streaming for 1kb+ messages.
 
+For BLAKE2s and BLAKE2b, choose the digest length when creating the stream, e.g.
+`blake2s.create({ dkLen: 16 })`. The length affects every compression step.
+Passing a different `dkLen` to `digest()` throws.
+
 ### Async
 
 ```ts
@@ -242,6 +246,10 @@ const out = new Uint8Array(sha256.outputLen);
 sha256(new Uint8Array([1, 2, 3]), { out });
 deepStrictEqual(out, sha256(new Uint8Array([1, 2, 3])));
 ```
+
+`hash.parallel(messages, { out })` accepts a flat buffer or one exact-size view per
+message. Output views must be disjoint. If output overlaps input or key material,
+the implementation may use temporary storage to preserve unread bytes.
 
 ```ts
 import { ctr } from '@awasm/noble';
@@ -353,6 +361,11 @@ const p1 = dec.update(c1);
 const p2 = dec.update(c2);
 const end = dec.finish().data;
 ```
+
+An `update()` call can return fewer bytes than it receives or emit bytes buffered
+by an earlier call. Keep every result, including `finish().data`. CBC and ECB
+allow blocks to span updates and check final alignment at `finish()`. Padded
+decryption holds the last block until the padding has been checked.
 
 ### Scrypt, Argon, PBKDF
 

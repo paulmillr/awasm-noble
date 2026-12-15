@@ -3,7 +3,7 @@
  * @module
  */
 import { cleanFast, copyBytes, copyFast, mkAsync, type AsyncSetup } from './_utils.ts';
-import { abytes, isBytes, type AsyncRunOpts } from './utils.ts';
+import { abytes, isBytes, overlapBytes, type AsyncRunOpts } from './utils.ts';
 
 /** Configured cipher instance with one-shot encrypt/decrypt helpers. */
 export type Cipher = {
@@ -99,8 +99,11 @@ export type CipherDef<Mod> = CipherParams & {
   lengthError?: string;
   lengthErrorEnc?: string;
   lengthErrorDec?: string;
-  lengthLimitEnc?: (len: number, args?: unknown[], pending?: number) => void;
-  lengthLimitDec?: (len: number, args?: unknown[], pending?: number) => void;
+  lengthLimitEnc?: (len: number) => void;
+  lengthLimitDec?: (len: number) => void;
+  /** Payload bytes available from the initial counter, excluding any tag. */
+  counterLimit?: (args: unknown[]) => number;
+  counterError?: string;
   padError?: string;
   emptyError?: string;
   noOverlap?: boolean;
@@ -119,7 +122,8 @@ export type CipherDef<Mod> = CipherParams & {
 };
 
 const getOutput = (len: number, out?: Uint8Array, exact = false): Uint8Array => {
-  if (!out) return new Uint8Array(len);
+  if (out === undefined) return new Uint8Array(len);
+  abytes(out, undefined, 'output');
   if (exact && out.length !== len)
     throw new Error('"output" expected Uint8Array of length ' + len + ', got: ' + out.length);
   if (out.length < len) throw new Error('output is too small');
@@ -197,8 +201,11 @@ export const mkCipher = <Mod extends CipherMod>(
   ): Uint8Array => {
     // Borrowed key/nonce views may change after the factory validates them.
     if (def.validate) def.validate(key, ...args);
-    if (dir === 'encrypt' && def.lengthLimitEnc) def.lengthLimitEnc(data.length, args);
-    if (dir === 'decrypt' && def.lengthLimitDec) def.lengthLimitDec(data.length, args);
+    if (dir === 'encrypt') def.lengthLimitEnc?.(data.length);
+    else def.lengthLimitDec?.(data.length);
+    const payloadLen = data.length - (dir === 'decrypt' ? tagLength || 0 : 0);
+    if (def.counterLimit && payloadLen > def.counterLimit(args))
+      throw new Error(def.counterError || 'counter overflow');
     let overlapCopy: Uint8Array | undefined;
     const cleanInput = () => {
       if (!overlapCopy) return;
@@ -206,16 +213,10 @@ export const mkCipher = <Mod extends CipherMod>(
       overlapCopy = undefined;
     };
     // Avoid overlapping input/output corrupting tags or ciphertext in-place.
-    if (output && output.buffer === data.buffer) {
-      const aStart = data.byteOffset;
-      const aEnd = aStart + data.byteLength;
-      const bStart = output.byteOffset;
-      const bEnd = bStart + output.byteLength;
-      if (aStart < bEnd && bStart < aEnd) {
-        if (def.noOverlap) throw new Error('input and output cannot overlap');
-        overlapCopy = copyBytes(data);
-        data = overlapCopy;
-      }
+    if (output && overlapBytes(data, output)) {
+      if (def.noOverlap) throw new Error('input and output cannot overlap');
+      overlapCopy = copyBytes(data);
+      data = overlapCopy;
     }
     // initCipher writes key material into module memory; any validation error after this point
     // must still trigger a reset, otherwise zero-check will catch the leaked state.
@@ -605,29 +606,29 @@ export const mkCipher = <Mod extends CipherMod>(
     private finished: boolean;
     private destroyed: boolean;
     private dir: Dir;
-    private key: Uint8Array;
-    private args: unknown[];
+    private remaining: number;
     private disablePadding: boolean;
     private offsetUsed: boolean;
-    constructor(dir: Dir, key: Uint8Array, args: unknown[], from?: StreamCipher) {
-      if (!from && def.validate) def.validate(key, ...args);
-      this.dir = dir;
-      this.key = key;
-      this.args = args;
+    constructor(dir: Dir, key: Uint8Array, args: unknown[]);
+    constructor(from: StreamCipher);
+    constructor(dir: Dir | StreamCipher, key?: Uint8Array, args: unknown[] = []) {
       this.finished = false;
       this.destroyed = false;
       this.offsetUsed = false;
-      this.buf = new Uint8Array(blockLen * maxBlocks);
+      // At most a partial block plus the last full block for padded decryption.
+      this.buf = new Uint8Array(blockLen * 2);
       this.pos = 0;
-      if (!mod) throw new Error('missing module');
-      if (from) {
-        // clone() can reuse the captured stream state directly.
-        // Re-running initCipher here only does setup work that clone immediately overwrites.
-        this.disablePadding = from.disablePadding;
-        this.offsetUsed = from.offsetUsed;
-        this.state = copyBytes(from.state);
+      if (dir instanceof StreamCipher) {
+        this.dir = dir.dir;
+        this.remaining = dir.remaining;
+        this.disablePadding = dir.disablePadding;
+        this.state = copyBytes(dir.state);
         return;
       }
+      if (!mod || !key) throw new Error('missing module or key');
+      def.validate?.(key, ...args);
+      this.dir = dir;
+      this.remaining = def.counterLimit?.(args) ?? Infinity;
       this.disablePadding = initCipher(dir, key, args);
       this.state = copyBytes(STATE);
       mod.reset(0);
@@ -642,234 +643,98 @@ export const mkCipher = <Mod extends CipherMod>(
       abytes(data);
       if (this.destroyed) throw new Error('Cipher instance has been destroyed');
       if (this.finished) throw new Error('Cipher#finish() has already been called');
-      if (this.dir === 'encrypt' && def.lengthLimitEnc)
-        def.lengthLimitEnc(data.length, this.args, this.pos);
-      if (this.dir === 'decrypt' && def.lengthLimitDec)
-        def.lengthLimitDec(data.length, this.args, this.pos);
-      if (padding && this.disablePadding && data.length % blockLen !== 0)
-        throw new Error(lengthError(this.dir) || 'invalid data length');
+      if (data.length > this.remaining) throw new Error(def.counterError || 'counter overflow');
       const holdLast = padding && !this.disablePadding && this.dir === 'decrypt' ? blockLen : 0;
-      const bufferPartial = hasTag;
-      const prevPos = this.pos;
-      const total = data.length + prevPos;
-      const dataOffset = def.dataOffset || 0;
-      const offPending = bufferPartial && dataOffset && !this.offsetUsed;
-      // dataOffset makes the first block shorter; compute output length accordingly.
-      const outLen = (() => {
-        if (offPending) {
-          const cap = blockLen - dataOffset;
-          if (total < cap) return 0;
-          const rest = total - cap;
-          return cap + Math.floor(rest / blockLen) * blockLen;
-        }
-        const totalRem = total % blockLen;
-        return bufferPartial && totalRem ? total - totalRem : total;
-      })();
-      const out = getOutput(outLen, output, !!def.exactOutput);
-      let outPos = 0;
+      // XSalsa20-Poly1305 reserves the first 32 keystream bytes for the MAC key.
+      let off = this.offsetUsed ? 0 : def.dataOffset || 0;
+      const total = this.pos + data.length;
+      const blocks = Math.floor((total + off - holdLast) / blockLen);
+      const outLen = Math.max(0, blocks * blockLen - off);
+      // Raw streams also accept the previous exact buffer size, including the pending tail.
+      const out = getOutput(outLen, output, !!def.exactOutput && output?.length !== total);
+      // An earlier partial block can put writes ahead of reads even for identical views.
+      const overlaps = !!(output && overlapBytes(data, out));
+      if (overlaps && def.noOverlap) throw new Error('input and output cannot overlap');
+      const copy =
+        overlaps && out.byteOffset + this.pos > data.byteOffset ? copyBytes(data) : undefined;
+      if (copy) data = copy;
       let msgPos = 0;
       let maxWritten = 0;
-      const nextOffset = () => {
-        if (!this.offsetUsed && dataOffset) {
-          this.offsetUsed = true;
-          return dataOffset;
-        }
-        return 0;
-      };
-      this._restoreState();
-      if (!mod) throw new Error('missing module');
       try {
-        if (!this.offsetUsed && dataOffset && this.pos > blockLen - dataOffset) {
-          // Drain the first dataOffset block from the buffer before appending new data.
-          const off = dataOffset;
-          const cap = blockLen - off;
-          BUFFER.fill(0, 0, off);
-          copyFast(BUFFER, off, this.buf, 0, cap);
-          runBlocks(this.dir, 1, 0, off, -1);
-          copyFast(out, outPos, BUFFER, off, cap);
-          maxWritten = Math.max(maxWritten, off + blockLen);
-          outPos += cap;
-          this.buf.copyWithin(0, cap, this.pos);
-          this.pos -= cap;
-          this.offsetUsed = true;
-        }
-        if (holdLast) {
-          while (msgPos < data.length) {
-            const take = Math.min(this.buf.length - this.pos, data.length - msgPos);
-            copyFast(this.buf, this.pos, data, msgPos, take);
-            this.pos += take;
-            msgPos += take;
-            while (this.pos >= blockLen * 2) {
-              const blocks = Math.min(maxBlocks, Math.floor((this.pos - blockLen) / blockLen));
-              const bytes = blocks * blockLen;
-              const off = nextOffset();
-              if (off) BUFFER.fill(0, 0, off);
-              copyFast(BUFFER, off, this.buf, 0, bytes);
-              runBlocks(this.dir, blocks, 0, 0, -1);
-              copyFast(out, outPos, BUFFER, off, bytes);
-              maxWritten = Math.max(maxWritten, off + bytes);
-              outPos += bytes;
-              this.buf.copyWithin(0, bytes, this.pos);
-              this.pos -= bytes;
-            }
-          }
-          this._saveState();
-          return out.subarray(0, outPos);
-        }
-        if (this.pos) {
-          // dataOffset reduces first-block capacity; honor it for buffered updates.
-          const off = !this.offsetUsed && dataOffset ? dataOffset : 0;
-          const cap = off ? blockLen - off : blockLen;
-          const need = cap - this.pos;
-          const take = Math.min(need, data.length);
-          copyFast(this.buf, this.pos, data, 0, take);
-          this.pos += take;
-          msgPos += take;
-          if (this.pos === cap && (!holdLast || data.length - msgPos + cap > holdLast)) {
-            if (off) this.offsetUsed = true;
-            if (off) BUFFER.fill(0, 0, off);
-            copyFast(BUFFER, off, this.buf, 0, cap);
-            runBlocks(this.dir, 1, 0, off, -1);
-            copyFast(out, outPos, BUFFER, off, cap);
-            maxWritten = Math.max(maxWritten, off + blockLen);
-            outPos += cap;
-            this.pos = 0;
-          }
-        }
-        for (; msgPos + blockLen <= data.length - holdLast;) {
-          const remaining = data.length - msgPos - holdLast;
-          const off = nextOffset();
-          const maxHere = off ? 1 : maxBlocks;
-          const blocks = Math.min(maxHere, Math.floor(remaining / blockLen));
-          if (!blocks) break;
-          const take = off ? Math.min(remaining, blockLen - off) : blocks * blockLen;
-          const left = off ? blockLen - take : 0;
+        if (outLen) this._restoreState();
+        for (let outPos = 0; outPos < outLen;) {
+          const take = off ? blockLen - off : Math.min(maxBlocks * blockLen, outLen - outPos);
+          const buffered = Math.min(take, this.pos);
           if (off) BUFFER.fill(0, 0, off);
-          copyFast(BUFFER, off, data, msgPos, take);
-          runBlocks(this.dir, blocks, 0, left, -1);
+          copyFast(BUFFER, off, this.buf, 0, buffered);
+          copyFast(BUFFER, off + buffered, data, msgPos, take - buffered);
+          msgPos += take - buffered;
+          this.pos -= buffered;
+          if (this.pos) this.buf.copyWithin(0, buffered, buffered + this.pos);
+          maxWritten = Math.max(maxWritten, off + take);
+          runBlocks(this.dir, (off + take) / blockLen, 0, off, -1);
           copyFast(out, outPos, BUFFER, off, take);
-          maxWritten = Math.max(maxWritten, off + blocks * blockLen);
           outPos += take;
-          msgPos += take;
+          if (off) this.offsetUsed = true;
+          off = 0;
         }
         const leftover = data.length - msgPos;
-        if (leftover) {
-          // Buffer tail so chunked updates do not advance the block counter early.
-          // This keeps CTR/stream semantics correct.
-          copyFast(this.buf, this.pos, data, msgPos, leftover);
-          this.pos += leftover;
-        }
-        this._saveState();
+        copyFast(this.buf, this.pos, data, msgPos, leftover);
+        this.pos += leftover;
+        this.remaining -= data.length;
+        if (outLen) this._saveState();
+        return out.subarray(0, outLen);
       } finally {
-        reset(maxWritten);
+        if (copy) cleanFast(copy);
+        if (outLen) reset(maxWritten);
       }
-      return out.subarray(0, outPos);
     }
     finish(tag?: Uint8Array): { data: Uint8Array; tag?: Uint8Array } {
       if (this.destroyed) throw new Error('Cipher instance has been destroyed');
       if (this.finished) throw new Error('Cipher#finish() has already been called');
       this.finished = true;
-      if (padding && this.disablePadding && this.pos !== 0)
+      if (padding && (this.disablePadding || this.dir === 'decrypt') && this.pos % blockLen)
         throw new Error(lengthError(this.dir) || 'invalid data length');
       this._restoreState();
       if (!mod) throw new Error('missing module');
       const m = mod;
-      let maxWritten = 0;
-      let data: Uint8Array = new Uint8Array(0);
-      let tagOut: Uint8Array | undefined = undefined;
-      const dataOffset = def.dataOffset || 0;
-      let off = 0;
+      // update() leaves at most one block after the alignment check above.
+      const off = this.pos && !this.offsetUsed ? def.dataOffset || 0 : 0;
+      let blocks = this.pos ? 1 : 0;
+      let left = blocks * blockLen - this.pos;
+      let tagOut: Uint8Array | undefined;
       try {
-        if (this.pos && !this.offsetUsed && dataOffset && this.pos > blockLen - dataOffset) {
-          // Split the buffered data to match dataOffset streaming semantics.
-          this.offsetUsed = true;
-          off = dataOffset;
-          const firstTake = blockLen - off;
-          const rest = this.pos - firstTake;
-          const out = new Uint8Array(this.pos);
-          if (off) BUFFER.fill(0, 0, off);
-          copyFast(BUFFER, off, this.buf, 0, firstTake);
-          runBlocks(this.dir, 1, 0, off, -1);
-          copyFast(out, 0, BUFFER, off, firstTake);
-          maxWritten = Math.max(maxWritten, off + blockLen);
-          if (rest) {
-            copyFast(BUFFER, 0, this.buf, firstTake, rest);
-            if (rest < blockLen) BUFFER.fill(0, rest, rest + (blockLen - rest));
-            runBlocks(this.dir, 1, 1, blockLen - rest, -1);
-            copyFast(out, firstTake, BUFFER, 0, rest);
-            maxWritten = Math.max(maxWritten, blockLen);
-          }
-          data = out;
-        } else {
-          let padBlocks = 0;
-          let left = 0;
-          let blocks = 0;
-          if (this.pos) {
-            if (!this.offsetUsed && dataOffset) {
-              this.offsetUsed = true;
-              off = dataOffset;
-            }
-            if (off) {
-              // dataOffset shifts data into block; match single-shot left/zeroing semantics.
-              blocks = 1;
-              left = blockLen - this.pos;
-              BUFFER.fill(0, 0, off);
-              copyFast(BUFFER, off, this.buf, 0, this.pos);
-              const leftPad = blockLen - off - this.pos;
-              if (leftPad) BUFFER.fill(0, off + this.pos, off + this.pos + leftPad);
-            } else {
-              const used = this.pos;
-              blocks = Math.ceil(used / blockLen);
-              left = blocks * blockLen - used;
-              copyFast(BUFFER, 0, this.buf, 0, this.pos);
-              if (left) BUFFER.fill(0, this.pos, this.pos + left);
-            }
-          }
-          if (padding && this.dir === 'encrypt' && !this.disablePadding) {
-            if (!m.addPadding) throw new Error('missing padding');
-            padBlocks = m.addPadding(this.pos, left, blockLen);
-          }
-          const padApplied = padding && this.dir === 'encrypt' && !this.disablePadding;
-          const totalBlocks = blocks + padBlocks;
-          const outLeft = padApplied ? 0 : left;
-          runBlocks(this.dir, totalBlocks, 1, outLeft, -1);
-          maxWritten = Math.max(maxWritten, off + totalBlocks * blockLen);
-          if (padding && this.dir === 'decrypt' && !this.disablePadding) {
-            if (!m.verifyPadding) throw new Error('missing padding');
-            if (blocks * blockLen === 0) throw new Error(emptyError());
-            const pad = m.verifyPadding(blocks * blockLen, blockLen);
-            if (pad < 1 || pad > blockLen) throw new Error(padError());
-            const outLen = blocks * blockLen - pad;
-            // m.reset() clears BUFFER/state; copy out before returning.
-            data = copyBytes(BUFFER.subarray(off, off + outLen));
-            if (hasTag && this.dir === 'decrypt') {
-              const computed = getTag();
-              if (!tag) throw new Error(def.tagError || 'invalid tag');
-              if (!equalBytes(computed, tag)) throw new Error(def.tagError || 'invalid tag');
-            }
-            return { data, tag: tagOut };
-          }
-          // Include padding block(s) in output length for encrypt+padding.
-          const outBlocks = padApplied ? totalBlocks : blocks;
-          const rawLen = outBlocks * blockLen - outLeft;
-          const outLen = rawLen;
-          if (!outLen) data = new Uint8Array(0);
-          else data = copyBytes(BUFFER.subarray(off, off + outLen));
+        if (this.pos) {
+          if (left) BUFFER.fill(0, 0, blockLen);
+          copyFast(BUFFER, off, this.buf, 0, this.pos);
         }
+        if (padding && !this.disablePadding && this.dir === 'encrypt') {
+          if (!m.addPadding) throw new Error('missing padding');
+          blocks += m.addPadding(this.pos, left, blockLen);
+          left = 0;
+        }
+        runBlocks(this.dir, blocks, 1, left, -1);
+        let outLen = blocks * blockLen - left;
+        if (padding && !this.disablePadding && this.dir === 'decrypt') {
+          if (!m.verifyPadding) throw new Error('missing padding');
+          if (!outLen) throw new Error(emptyError());
+          const pad = m.verifyPadding(outLen, blockLen);
+          if (pad < 1 || pad > blockLen) throw new Error(padError());
+          outLen -= pad;
+        }
+        // tagFinish can reuse BUFFER for the length block.
+        const data = copyBytes(BUFFER.subarray(off, off + outLen));
         if (hasTag) {
-          // tagFinish writes length block into BUFFER; copy data before computing tag.
           const computed = getTag();
-          if (this.dir === 'encrypt')
-            // m.reset() clears state; return a copy.
-            tagOut = copyBytes(computed.slice(0, tagLength as number));
-          else {
-            if (!tag) throw new Error(def.tagError || 'invalid tag');
-            if (!equalBytes(computed, tag)) throw new Error(def.tagError || 'invalid tag');
+          if (this.dir === 'encrypt') tagOut = copyBytes(computed.subarray(0, tagLength));
+          else if (!tag || !equalBytes(computed, tag)) {
+            data.fill(0);
+            throw new Error(def.tagError || 'invalid tag');
           }
         }
         return { data, tag: tagOut };
       } finally {
-        reset(maxWritten);
+        reset(Math.max(blocks * blockLen, tagLength || 0));
       }
     }
     destroy(): void {
@@ -879,7 +744,7 @@ export const mkCipher = <Mod extends CipherMod>(
     }
     _cloneInto(to?: CipherStream): CipherStream {
       if (this.destroyed) throw new Error('Cipher instance has been destroyed');
-      const dst = to || new StreamCipher(this.dir, this.key, this.args, this);
+      const dst = to || new StreamCipher(this);
       if (!(dst instanceof StreamCipher)) throw new Error('wrong instance');
       if (dst.buf.length !== this.buf.length) throw new Error('wrong buffer length');
       if (this.pos) copyFast(dst.buf, 0, this.buf, 0, this.pos);
@@ -887,9 +752,11 @@ export const mkCipher = <Mod extends CipherMod>(
       if (to) {
         if (dst.state.length !== this.state.length) throw new Error('wrong state length');
         copyFast(dst.state, 0, this.state, 0, this.state.length);
+        dst.dir = this.dir;
+        dst.remaining = this.remaining;
         dst.disablePadding = this.disablePadding;
-        dst.offsetUsed = this.offsetUsed;
       }
+      dst.offsetUsed = this.offsetUsed;
       dst.finished = !!this.finished;
       dst.destroyed = !!this.destroyed;
       return dst;
@@ -911,6 +778,9 @@ export const mkCipher = <Mod extends CipherMod>(
       for (let i = aadStart; i < args.length; i++)
         if (isBytes(args[i])) throw new Error('AAD not supported');
     }
+    // AES-SIV accepts a vector of AAD components. Nonce-based AEADs accept one.
+    if (def.withAAD && def.nonceLength !== undefined && args.length > aadStart + 1)
+      throw new TypeError('AAD expected as a single argument');
     if (def.withAAD && args[aadStart] !== undefined)
       abytes(args[aadStart] as Uint8Array, undefined, 'AAD');
     if (def.validate) def.validate(key, ...args);

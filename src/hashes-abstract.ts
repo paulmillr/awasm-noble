@@ -3,7 +3,14 @@
  * @module
  */
 import { aobject, copyBytes, copyFast, mkAsync, type AsyncSetup } from './_utils.ts';
-import { abytes, anumber, isBytes, type AsyncRunOpts, type Asyncify } from './utils.ts';
+import {
+  abytes,
+  anumber,
+  isBytes,
+  overlapBytes,
+  type AsyncRunOpts,
+  type Asyncify,
+} from './utils.ts';
 
 export type HashMod = {
   digest?(
@@ -99,6 +106,8 @@ export type HashDef<Mod extends HashMod, Opts = undefined> = {
   shortMaxLen?: number;
   /** Whether the hash supports variable-length XOF output. */
   canXOF?: boolean;
+  /** Digest length is part of the initial state and cannot change at finalization. */
+  lengthInInit?: boolean;
   /** Whether single-message hashing already parallelizes internally across threads (e.g. BLAKE3 tree). */
   treeParallel?: boolean;
   /** Optional ASN.1 object identifier for fixed-output hash variants. */
@@ -148,7 +157,7 @@ export type HashStreamOpts = OutputOpts & {
 };
 /** Options accepted by `parallel`, including caller-owned per-lane output views. */
 export type HashParallelOpts = Omit<OutputOpts, 'out'> & {
-  /** Optional flat output buffer or one exact-size destination view per input lane. */
+  /** Optional flat output buffer or one disjoint, exact-size destination view per lane. */
   out?: Uint8Array | Uint8Array[];
 };
 type ParallelOutput = {
@@ -157,28 +166,31 @@ type ParallelOutput = {
 };
 const checkParallelOutput = <Opts>(
   opts: Opts & HashParallelOpts,
-  count: number,
+  messages: Uint8Array[],
   outputLen: number,
   canXOF?: boolean
-): ParallelOutput => {
+): ParallelOutput & { defer: boolean } => {
+  const count = messages.length;
   const raw = (isBytes(opts) ? {} : opts || {}) as HashParallelOpts;
   const length = Object.hasOwn(raw, 'dkLen') ? raw.dkLen : undefined;
+  const rawOut = Object.hasOwn(raw, 'out') ? raw.out : undefined;
+  const rawOutPos = Object.hasOwn(raw, 'outPos') ? raw.outPos : undefined;
   if (length !== undefined) anumber(length, 'opts.dkLen');
-  if (raw.outPos !== undefined) anumber(raw.outPos, 'opts.outPos');
+  if (rawOutPos !== undefined) anumber(rawOutPos, 'opts.outPos');
   const dkLen = length === undefined ? outputLen : length;
   if (!canXOF && dkLen > outputLen)
     throw new RangeError(`"opts.dkLen" expected <= ${outputLen}, got ${dkLen}`);
-  if (Array.isArray(raw.out)) {
-    if (raw.outPos !== undefined && raw.outPos !== 0)
+  if (Array.isArray(rawOut)) {
+    if (rawOutPos !== undefined && rawOutPos !== 0)
       throw new Error('outPos is not supported with output view arrays');
-    if (raw.out.length !== count)
+    if (rawOut.length !== count)
       throw new RangeError('output array length must match messages length');
-    for (let i = 0; i < count; i++) abytes(raw.out[i], dkLen, 'output');
-    return { dkLen, out: raw.out as Uint8Array[] } as ParallelOutput;
+    for (let i = 0; i < count; i++) abytes(rawOut[i], dkLen, 'output');
+    return { dkLen, out: rawOut, defer: deferParallelOutput(messages, opts, rawOut) };
   }
-  if (raw.out !== undefined) abytes(raw.out, undefined, 'output');
-  const out = raw.out || new Uint8Array(dkLen * count);
-  const outPos = raw.outPos === undefined ? 0 : raw.outPos;
+  if (rawOut !== undefined) abytes(rawOut, undefined, 'output');
+  const out = rawOut || new Uint8Array(dkLen * count);
+  const outPos = rawOutPos === undefined ? 0 : rawOutPos;
   if (outPos < 0 || outPos + dkLen * count > out.length)
     throw new RangeError('out/outPos too small');
   const slices: Uint8Array[] = [];
@@ -186,8 +198,46 @@ const checkParallelOutput = <Opts>(
     const pos = outPos + i * dkLen;
     slices.push(out.subarray(pos, pos + dkLen));
   }
-  return { dkLen, out: slices } as ParallelOutput;
+  const defer =
+    !!rawOut && deferParallelOutput(messages, opts, out.subarray(outPos, outPos + dkLen * count));
+  return { dkLen, out: slices, defer };
 };
+
+// Groups can finish before later inputs are read. Threaded BLAKE3 can even emit
+// one lane at a time. Defer writes if a destination shares storage with a message
+// or with initialization bytes that will be read again for the next group.
+function deferParallelOutput(
+  messages: Uint8Array[],
+  opts: HashParallelOpts & {
+    key?: Uint8Array;
+    context?: Uint8Array;
+    salt?: Uint8Array;
+    personalization?: Uint8Array;
+  },
+  out: Uint8Array | Uint8Array[]
+): boolean {
+  if (messages.length < 2) return false;
+  const params: Uint8Array[] = [];
+  for (const k of ['key', 'context', 'salt', 'personalization'] as const) {
+    const value = Object.hasOwn(opts, k) ? opts[k] : undefined;
+    if (isBytes(value)) params.push(value);
+  }
+  if (!Array.isArray(out))
+    return messages.some((m) => overlapBytes(m, out)) || params.some((p) => overlapBytes(p, out));
+  const byBuffer = new Map<ArrayBufferLike, Uint8Array[]>();
+  for (const view of out) {
+    const group = byBuffer.get(view.buffer);
+    if (group) group.push(view);
+    else byBuffer.set(view.buffer, [view]);
+  }
+  for (const group of byBuffer.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => a.byteOffset - b.byteOffset);
+    for (let i = 1; i < group.length; i++)
+      if (overlapBytes(group[i - 1], group[i])) throw new RangeError('output views overlap');
+  }
+  return messages.some((m) => byBuffer.has(m.buffer)) || params.some((p) => byBuffer.has(p.buffer));
+}
 
 type CreateOutputOpts = Pick<OutputOpts, 'dkLen'>;
 type CreateOpts<Opts> = MergeOpts<Opts, CreateOutputOpts>;
@@ -803,17 +853,19 @@ export function mkHash<Mod extends HashMod, Opts>(
     ): { dkLen: number; out: Uint8Array; outPos: number } {
       const raw = o as OutputOpts;
       const length = Object.hasOwn(raw, 'dkLen') ? raw.dkLen : undefined;
+      const rawOut = Object.hasOwn(raw, 'out') ? raw.out : undefined;
+      const rawOutPos = Object.hasOwn(raw, 'outPos') ? raw.outPos : undefined;
       if (length !== undefined) anumber(length, 'opts.dkLen');
-      if (raw.outPos !== undefined) anumber(raw.outPos, 'opts.outPos');
-      if (raw.out !== undefined) abytes(raw.out, undefined, 'output');
+      if (rawOutPos !== undefined) anumber(rawOutPos, 'opts.outPos');
+      if (rawOut !== undefined) abytes(rawOut, undefined, 'output');
       if (bytes !== undefined) anumber(bytes, 'xof.bytes');
       const dkLen = bytes !== undefined ? bytes : length === undefined ? defaultLen : length;
       // Old awasm hash output opts intentionally allow requesting a shorter fixed digest, but
       // must reject oversize lengths instead of silently clamping or zero-extending the tail.
       if (!canXOF && dkLen > outputLen)
         throw new RangeError(`"opts.dkLen" expected <= ${outputLen}, got ${dkLen}`);
-      const out = raw.out || new Uint8Array(dkLen);
-      const outPos = raw.outPos === undefined ? 0 : raw.outPos;
+      const out = rawOut || new Uint8Array(dkLen);
+      const outPos = rawOutPos === undefined ? 0 : rawOutPos;
       if (outPos < 0 || outPos + dkLen > out.length) throw new RangeError('out/outPos too small');
       return { dkLen, out: out as Uint8Array, outPos } as {
         dkLen: number;
@@ -969,6 +1021,8 @@ export function mkHash<Mod extends HashMod, Opts>(
       digest(opts: OutputOpts = {}): Uint8Array {
         if (this.destroyed) throw new Error('Hash instance has been destroyed');
         const outChecked = checkOutputOpts(opts, undefined, this.outputLen);
+        if (def.lengthInInit && outChecked.dkLen !== this.outputLen)
+          throw new RangeError('Set dkLen in create() for this hash');
         this.finish();
         const { out: res, maxWritten } = processOutput(opts, outChecked);
         this.destroy();
@@ -1154,7 +1208,22 @@ export function mkHash<Mod extends HashMod, Opts>(
             throw new Error('different sizes inside chunk');
         }
       }
-      const outChecked = checkParallelOutput(opts, chunks.length, outputLen, canXOF);
+      const checked = checkParallelOutput(opts, chunks, outputLen, canXOF);
+      if (!checked.defer) return parallelGroups(chunks, opts, checked);
+      const tmp = checked.out.map(() => new Uint8Array(checked.dkLen));
+      try {
+        parallelGroups(chunks, opts, { dkLen: checked.dkLen, out: tmp });
+        for (let i = 0; i < tmp.length; i++) checked.out[i].set(tmp[i]);
+        return checked.out;
+      } finally {
+        for (const digest of tmp) digest.fill(0);
+      }
+    };
+    const parallelGroups = (
+      chunks: Uint8Array[],
+      opts: Opts & HashParallelOpts,
+      outChecked: ParallelOutput
+    ) => {
       for (let i = 0; i < chunks.length; i += parallelChunks) {
         const groupLen = Math.min(parallelChunks, chunks.length - i);
         const msgLen = chunks[i].length;

@@ -39,12 +39,13 @@ type ArxInit = {
   counterRight: boolean;
 };
 
-const arxLimit = (len: number, args?: unknown[], pending = 0) => {
-  const opts = args?.[1] as ArxOpts | undefined;
-  const counter = opts?.counter === undefined ? 0 : opts.counter;
-  const avail = pending > 0 && pending < 64 ? 64 - pending : 0;
-  const blocks = Math.ceil(Math.max(0, len - avail) / 64);
-  if (blocks > 0 && counter > 2 ** 32 - 1 - blocks) throw new Error('arx: counter overflow');
+const own = <T extends object, K extends keyof T>(obj: T | undefined, key: K): T[K] | undefined =>
+  obj && Object.hasOwn(obj, key) ? obj[key] : undefined;
+
+// Match the raw one-shot API, whose last usable counter is 0xfffffffe.
+const arxLimit = (args: unknown[]) => {
+  const opts = args[1] as ArxOpts | undefined;
+  return (0xffffffff - (own(opts, 'counter') ?? 0)) * 64;
 };
 
 // Validations live in validate() because init() is lazy; tests expect errors at factory creation.
@@ -56,7 +57,7 @@ const initArx = (
   cfg: ArxInit
 ) => {
   const { allowShortKeys, extendNonce, counterLength, counterRight } = cfg;
-  const counter = opts?.counter === undefined ? 0 : opts.counter;
+  const counter = own(opts, 'counter') ?? 0;
   let k = key;
   let sigma = key.length === 16 ? ARX_SIGMA16 : ARX_SIGMA32;
   if (key.length === 16 && allowShortKeys) {
@@ -99,7 +100,8 @@ const validateArx = (
   const { allowShortKeys, extendNonce, counterLength } = cfg;
   abytes(key, undefined, 'key');
   abytes(nonce, undefined, 'nonce');
-  const counter = opts?.counter === undefined ? 0 : opts.counter;
+  const value = own(opts, 'counter');
+  const counter = value === undefined ? 0 : value;
   anumber(counter, 'counter');
   if (counter < 0 || counter >= 2 ** 32 - 1) throw new Error('arx: counter overflow');
   if (key.length === 32) {
@@ -123,8 +125,8 @@ const arxBase = (cfg: ArxInit): CipherDef<any> => ({
   blockLen: 64,
   // Match noble-ciphers raw stream semantics: caller-provided outputs must be the exact plaintext length.
   exactOutput: true,
-  lengthLimitEnc: arxLimit,
-  lengthLimitDec: arxLimit,
+  counterLimit: arxLimit,
+  counterError: 'arx: counter overflow',
   validate: (key, nonce, opts) => {
     validateArx(key, nonce as Uint8Array, opts as ArxOpts | undefined, cfg);
   },
@@ -178,8 +180,15 @@ const arxAeadBase = (cfg: ArxInit, tagLeft = false, withAAD = true): CipherDef<a
   },
 });
 
+// The first ChaCha block supplies the Poly1305 key. Payload starts at counter 1.
+const chachaPolyLimit = {
+  counterLimit: () => 0xfffffffe * 64,
+  counterError: 'arx: counter overflow',
+};
+
 export const chacha20poly1305: CipherDef<any> = /* @__PURE__ */ (() =>
   Object.freeze({
+    ...chachaPolyLimit,
     .../* @__PURE__ */ arxAeadBase({
       allowShortKeys: false,
       counterLength: 4,
@@ -190,6 +199,7 @@ export const chacha20poly1305: CipherDef<any> = /* @__PURE__ */ (() =>
 
 export const xchacha20poly1305: CipherDef<any> = /* @__PURE__ */ (() =>
   Object.freeze({
+    ...chachaPolyLimit,
     .../* @__PURE__ */ arxAeadBase({
       allowShortKeys: false,
       counterLength: 8,
@@ -265,7 +275,7 @@ export const ecb: CipherDef<TYPES.AES_ECB> = {
   init: (mod, dir, key, opts) => {
     aesInit(mod, key, undefined, dir, true);
     const o = opts as CipherOpts | undefined;
-    return { disablePadding: !!o?.disablePadding };
+    return { disablePadding: !!own(o, 'disablePadding') };
   },
 };
 
@@ -285,7 +295,7 @@ export const cbc: CipherDef<TYPES.AES_CBC> = {
   init: (mod, dir, key, iv, opts) => {
     aesInit(mod, key, iv as Uint8Array, dir, true);
     const o = opts as CipherOpts | undefined;
-    return { disablePadding: !!o?.disablePadding };
+    return { disablePadding: !!own(o, 'disablePadding') };
   },
 };
 
@@ -365,6 +375,7 @@ export const gcm: CipherDef<TYPES.AES_GCM> = {
   withAAD: true,
   varSizeNonce: true,
   noOutput: true,
+  counterLimit: () => (2 ** 32 - 2) * 16,
   validate: (key, nonce, aad) => {
     const iv = nonce as Uint8Array;
     abytes(iv, undefined, 'nonce');

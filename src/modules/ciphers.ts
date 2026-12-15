@@ -1046,12 +1046,8 @@ export const PCKS7 =
         const buffer = f.memory.buffer.as8('u8');
         const pad = u32.select(u32.eq(left, u32.const(0)), blockLen, left);
         const padBlocks = u32.select(u32.eq(left, u32.const(0)), u32.const(1), u32.const(0));
-        for (let i = 0; i < 16; i++) {
-          const ok = u32.lt(u32.const(i), pad);
-          const idx = u32.add(take, u32.const(i));
-          const cur = u32.fromN('u8', buffer[idx].get());
-          buffer[idx].set(u32.castTo('u8', u32.select(ok, pad, cur)));
-        }
+        // A partial final block may end at the very end of linear memory.
+        buffer.range(take, pad).fill(pad, pad);
         return padBlocks;
       })
       .fn('verifyPadding', ['u32', 'u32'], 'u32', (f, len, blockLen) => {

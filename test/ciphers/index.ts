@@ -21,7 +21,6 @@ const SKIP = new Set([
   'CFB rejects overlapping src and dst with RangeError',
   'secretbox exposes the encryption reuse error and keeps open available',
   'secretbox rejects unexpected AAD',
-  'single-AAD ciphers reject extra AAD',
   'CBC and ECB validate padding options at construction',
   'CBC and ECB options: own properties only, Object.prototype pollution ignored',
   'invalid encrypt input consumes the attempt',

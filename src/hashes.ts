@@ -310,6 +310,7 @@ function blake2Init(
 }
 
 export const blake2s: HashDef<TYPES.BLAKE2S, Blake2Opts> = /* @__PURE__ */ Object.freeze({
+  lengthInInit: true,
   blockLen: 64,
   // RFC 7693 §4: the default named surface here is BLAKE2s-256 (nn = 32);
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
@@ -326,6 +327,7 @@ export const blake2s: HashDef<TYPES.BLAKE2S, Blake2Opts> = /* @__PURE__ */ Objec
 });
 
 export const blake2b: HashDef<TYPES.BLAKE2B, Blake2Opts> = /* @__PURE__ */ Object.freeze({
+  lengthInInit: true,
   blockLen: 128,
   // RFC 7693 §4: the default named surface here is BLAKE2b-512 (nn = 64);
   // shorter digests come from opts.dkLen, and OID support is optional so oid stays unset.
@@ -378,7 +380,9 @@ const base: HashDef<TYPES.BLAKE3, Blake3Opts> = /* @__PURE__ */ Object.freeze({
       }
       return;
     }
-    const { key, context, _keyContext } = opts;
+    const key = Object.hasOwn(opts, 'key') ? opts.key : undefined;
+    const context = Object.hasOwn(opts, 'context') ? opts.context : undefined;
+    const _keyContext = Object.hasOwn(opts, '_keyContext') ? opts._keyContext : undefined;
     const length = Object.hasOwn(opts, 'dkLen') ? opts.dkLen : undefined;
     if (length !== undefined) anumber(length, 'opts.dkLen');
     let flags = 0 >>> 0;
@@ -420,9 +424,9 @@ export const blake3: HashDef<TYPES.BLAKE3, Blake3Opts> = /* @__PURE__ */ Object.
   init(pos, max, mod, hash, opts = {}, last = false) {
     if (
       last &&
-      opts.key === undefined &&
-      opts.context === undefined &&
-      opts._keyContext === undefined &&
+      (!Object.hasOwn(opts, 'key') || opts.key === undefined) &&
+      (!Object.hasOwn(opts, 'context') || opts.context === undefined) &&
+      (!Object.hasOwn(opts, '_keyContext') || opts._keyContext === undefined) &&
       (!Object.hasOwn(opts, 'dkLen') || opts.dkLen === undefined || opts.dkLen === 32)
     ) {
       mod.segments['state.flags_chunks'][pos][0] = 1;

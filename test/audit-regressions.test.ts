@@ -1,13 +1,16 @@
 import {
   cbc as nobleCbc,
+  ctr as nobleCtr,
   ecb as nobleEcb,
   gcm as nobleGcm,
   gcmsiv as nobleGcmsiv,
 } from '@noble/ciphers/aes.js';
+import { chacha20 as nobleChacha20 } from '@noble/ciphers/chacha.js';
 import { xsalsa20poly1305 as nobleXsalsa } from '@noble/ciphers/salsa.js';
+import { blake3 as nobleBlake3 } from '@noble/hashes/blake3.js';
 import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, ok, throws } from 'node:assert';
-import { createCipheriv } from 'node:crypto';
+import { createCipheriv, createDecipheriv } from 'node:crypto';
 import * as wasm from '../src/wasm.ts';
 import * as wasmThreads from '../src/wasm_threads.ts';
 import modAesGcmWasm from '../src/targets/wasm/aes_gcm.js';
@@ -324,6 +327,111 @@ describe('audit correctness regressions', () => {
     const mS = modScryptWasm();
     ok(!mS.segments.output.some((b: number) => b !== 0));
     ok(!mS.segments.xorInput.some((b: number) => b !== 0));
+  });
+
+  should('StreamCipher tracks cumulative counter overflow across updates and clones', () => {
+    for (const [name, fn, nLen] of [
+      ['chacha20', wasmThreads.chacha20, 12],
+      ['xchacha20', wasmThreads.xchacha20, 24],
+    ] as const) {
+      const nonce = nLen === 12 ? nonce12 : nonce24;
+      const st = ((fn as any)(key32, nonce, { counter: 0xfffffffd }).encrypt as any).create();
+      st.update(new Uint8Array(128));
+      const cloned = st.clone();
+      throws(() => st.update(new Uint8Array(1)), /counter overflow/, `${name} stream overflow`);
+      throws(() => cloned.update(new Uint8Array(1)), /counter overflow/, `${name} clone overflow`);
+      st.destroy();
+      cloned.destroy();
+    }
+  });
+
+  should('StreamCipher.update() handles overlapping input/output and rejects cfb overlap', () => {
+    const pt1 = pattern(8, 10);
+    const pt2 = pattern(144, 11);
+    const full = new Uint8Array(pt1.length + pt2.length);
+    full.set(pt1, 0);
+    full.set(pt2, pt1.length);
+    const expCtr = nobleCtr(key16, nonce16).encrypt(full);
+    const expCbc = nobleCbc(key16, nonce16).encrypt(full);
+    const expCha = nobleChacha20(key32, nonce12, full);
+
+    for (const [mk, exp] of [
+      [() => wasmThreads.ctr(key16, nonce16), expCtr],
+      [() => wasmThreads.cbc(key16, nonce16), expCbc],
+      [() => wasmThreads.chacha20(key32, nonce12), expCha],
+    ] as const) {
+      for (const shift of [0, 8, -8, 16]) {
+        const st = (mk().encrypt as any).create();
+        const o1 = new Uint8Array(st.update(pt1));
+        const shared = new Uint8Array(pt2.length + 64);
+        const inOff = 24;
+        const outOff = inOff + shift;
+        shared.set(pt2, inOff);
+        const o2 = new Uint8Array(
+          st.update(
+            shared.subarray(inOff, inOff + pt2.length),
+            shared.subarray(outOff, outOff + pt1.length + pt2.length)
+          )
+        );
+        const fin = st.finish();
+        const got = new Uint8Array(o1.length + o2.length + fin.data.length);
+        got.set(o1, 0);
+        got.set(o2, o1.length);
+        got.set(fin.data, o1.length + o2.length);
+        eql(got, exp);
+      }
+    }
+
+    const cfbSt = (wasmThreads.cfb(key16, nonce16).encrypt as any).create();
+    const shared = new Uint8Array(64);
+    throws(() => cfbSt.update(shared.subarray(0, 48), shared.subarray(16, 64)), /overlap/);
+    cfbSt.destroy();
+  });
+
+  should('StreamCipher.finish() rejects crafted 1-byte non-block-aligned PKCS#7 ciphertext', () => {
+    let crafted = -1;
+    for (let b = 0; b < 256; b++) {
+      const blk = new Uint8Array(16);
+      blk[0] = b;
+      const dec = createDecipheriv('aes-128-ecb', key16, null);
+      dec.setAutoPadding(false);
+      if (dec.update(blk)[15] === 0x01) {
+        crafted = b;
+        break;
+      }
+    }
+    ok(crafted >= 0);
+    const st = (wasm.ecb(key16).decrypt as any).create();
+    st.update(new Uint8Array([crafted]));
+    throws(() => st.finish(), /multiple of 16/);
+  });
+
+  should('hashes and ciphers ignore inherited prototype options', () => {
+    const msg = new Uint8Array(16).fill(0x42);
+    const expEcb = nobleEcb(key16).encrypt(msg);
+    const expCbc = nobleCbc(key16, nonce16).encrypt(msg);
+    const expCha = nobleChacha20(key32, nonce12, msg, undefined, 0);
+    const expB3 = nobleBlake3(msg);
+
+    for (const target of [wasm, wasmThreads]) {
+      eql((target.ecb as any)(key16, Object.create({ disablePadding: true })).encrypt(msg), expEcb);
+      eql(
+        (target.cbc as any)(key16, nonce16, Object.create({ disablePadding: true })).encrypt(msg),
+        expCbc
+      );
+      eql(
+        (target.chacha20 as any)(key32, nonce12, Object.create({ counter: 5 })).encrypt(msg),
+        expCha
+      );
+      eql((target.blake3 as any)(msg, Object.create({ key: key32 })), expB3);
+      eql((target.blake3 as any)(msg, Object.create({ context: new Uint8Array([1, 2]) })), expB3);
+
+      const inhOut = new Uint8Array(32).fill(0xee);
+      target.sha256(msg, Object.create({ out: inhOut, outPos: 0 }));
+      eql(inhOut, new Uint8Array(32).fill(0xee));
+      target.sha256.parallel([msg], Object.create({ out: inhOut }));
+      eql(inhOut, new Uint8Array(32).fill(0xee));
+    }
   });
 });
 
