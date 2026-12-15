@@ -1,9 +1,8 @@
 import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, throws } from 'node:assert';
-import { randomBytes } from '@noble/hashes/utils.js';
-import { concatBytes } from '../../src/utils.ts';
+import { concatBytes, randomBytes } from '@noble/hashes/utils.js';
 import { mkCipher } from '../../src/ciphers-abstract.ts';
-import { aessiv } from '../../src/ciphers.ts';
+import { aessiv, Definitions as CipherDefinitions } from '../../src/ciphers.ts';
 
 const empty = new Uint8Array(0);
 
@@ -124,8 +123,7 @@ const chunkPatterns = (len: number, blockLen: number, dataOffset?: number) => {
   return out;
 };
 
-const splitTag = (factory: any, data: Uint8Array) => {
-  const def = factory.getDefinition();
+const splitTag = (def: any, data: Uint8Array) => {
   if (!def.tagLength) return { ct: data, tag: undefined };
   if (def.tagLeft) {
     const tag = data.subarray(0, def.tagLength);
@@ -135,14 +133,13 @@ const splitTag = (factory: any, data: Uint8Array) => {
   return { ct: data.subarray(0, data.length - def.tagLength), tag };
 };
 
-const streamEncrypt = (factory: any, cipher: any, parts: Uint8Array[]) => {
+const streamEncrypt = (def: any, cipher: any, parts: Uint8Array[]) => {
   const s = cipher.encrypt.create();
   const out: Uint8Array[] = [];
   for (const p of parts) out.push(s.update(p));
   const { data, tag } = s.finish();
   if (data.length) out.push(data);
   if (tag) {
-    const def = factory.getDefinition();
     if (def.tagLeft) out.unshift(tag);
     else out.push(tag);
   }
@@ -158,12 +155,11 @@ const streamDecrypt = (cipher: any, parts: Uint8Array[], tag?: Uint8Array) => {
   return concat(out);
 };
 
-const streamFromStream = (factory: any, s: any, parts: Uint8Array[]) => {
+const streamFromStream = (def: any, s: any, parts: Uint8Array[]) => {
   const out: Uint8Array[] = [];
   for (const p of parts) out.push(s.update(p));
   const { data, tag } = s.finish();
   if (data.length) out.push(data);
-  const def = factory.getDefinition();
   const tagOut = tag ? (def.tagLeft ? concat([tag, ...out]) : concat([...out, tag])) : concat(out);
   return tagOut;
 };
@@ -201,7 +197,7 @@ const test = (name: string, platform: any) => {
   describe(`Cipher chunks (${name})`, () => {
     for (const spec of specs) {
       if (!spec.fn) continue;
-      const def = spec.fn.getDefinition();
+      const def = CipherDefinitions[spec.name as keyof typeof CipherDefinitions].def;
       if (def.noStream) {
         for (const keyLen of spec.keyLens) {
           should(`${spec.name}_${keyLen * 8}: noStream`, () => {
@@ -278,11 +274,11 @@ const test = (name: string, platform: any) => {
 
             for (const lens of chunkPatterns(msg.length, blockLen, dataOffset)) {
               const encParts = makeParts(msg, lens);
-              const gotEnc = streamEncrypt(spec.fn, mk(), encParts);
+              const gotEnc = streamEncrypt(def, mk(), encParts);
               eql(gotEnc, expEnc);
             }
 
-            const { ct, tag } = splitTag(spec.fn, expEnc);
+            const { ct, tag } = splitTag(def, expEnc);
             for (const lens of chunkPatterns(ct.length, blockLen, dataOffset)) {
               const decParts = makeParts(ct, lens);
               const gotDec = streamDecrypt(mk(), decParts, tag);
@@ -304,10 +300,10 @@ const test = (name: string, platform: any) => {
                 const lensList = chunkPatterns(msg.length, blockLen, dataOffset).slice(0, 4);
                 for (const lens of lensList) {
                   const encParts = makeParts(msg, lens);
-                  const gotEnc = streamEncrypt(spec.fn, mk(), encParts);
+                  const gotEnc = streamEncrypt(def, mk(), encParts);
                   eql(gotEnc, expEnc);
                 }
-                const { ct, tag } = splitTag(spec.fn, expEnc);
+                const { ct, tag } = splitTag(def, expEnc);
                 for (const lens of chunkPatterns(ct.length, blockLen, dataOffset).slice(0, 4)) {
                   const decParts = makeParts(ct, lens);
                   const gotDec = streamDecrypt(mk(), decParts, tag);
@@ -324,7 +320,7 @@ const test = (name: string, platform: any) => {
             const mk = () => spec.fn(key, ...args);
             const msg = randomBytes(32);
             const expEnc = mk().encrypt(msg);
-            const { ct, tag } = splitTag(spec.fn, expEnc);
+            const { ct, tag } = splitTag(def, expEnc);
             const d0 = mk().decrypt.create();
             for (const p of makeParts(
               ct,
@@ -386,8 +382,8 @@ const test = (name: string, platform: any) => {
             const msgB = randomBytes(size ? size + 1 : 1);
             const expEncB = mkB().encrypt(msgB);
             const expDecB = mkB().decrypt(expEncB);
-            const { ct, tag } = splitTag(spec.fn, expEnc);
-            const { ct: ctB, tag: tagB } = splitTag(spec.fn, expEncB);
+            const { ct, tag } = splitTag(def, expEnc);
+            const { ct: ctB, tag: tagB } = splitTag(def, expEncB);
             for (const lens of statePatterns(msg.length, blockLen, dataOffset)) {
               const parts = makeParts(msg, lens);
               const s = mk().encrypt.create();
@@ -398,7 +394,6 @@ const test = (name: string, platform: any) => {
               }
               const fin = s.finish();
               if (fin.data.length) out.push(fin.data);
-              const def = spec.fn.getDefinition();
               const got = fin.tag
                 ? def.tagLeft
                   ? concat([fin.tag, ...out])
@@ -407,8 +402,8 @@ const test = (name: string, platform: any) => {
               eql(got, expEnc);
               const s3 = mk().encrypt.create();
               const c1 = s3.clone();
-              const out3 = streamFromStream(spec.fn, s3, parts);
-              const out4 = streamFromStream(spec.fn, c1, parts);
+              const out3 = streamFromStream(def, s3, parts);
+              const out4 = streamFromStream(def, c1, parts);
               eql(out3, expEnc);
               eql(out4, expEnc);
               const s4 = mk().encrypt.create();

@@ -1,6 +1,6 @@
 import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual } from 'node:assert';
-import { concatBytes } from '../../src/utils.ts';
+import { concatBytes } from '@noble/hashes/utils.js';
 import { BUFS, HASHES, SIZES, msg, randomBytes, seq, seqU8 } from './basic_utils.ts';
 
 describe('Hashes', () => {

@@ -45,16 +45,7 @@ Main issue, how the to import modules?
         fn(tmp, tmp, { N: 2, r: 8, p: 1 });
         continue;
       }
-      // secretbox is compatibility wrapper and doesn't expose getDefinition()/CipherDefinitions entry.
-      if (k === 'secretbox') {
-        fn(tmp, tmp.subarray(0, 24));
-        continue;
-      }
-      const def =
-        typeof (fn as { getDefinition?: () => { nonceLength?: number } }).getDefinition ===
-        'function'
-          ? (fn as { getDefinition: () => { nonceLength?: number } }).getDefinition()
-          : CipherDefinitions[k];
+      const def = CipherDefinitions[k as keyof typeof CipherDefinitions]?.def;
       if (def) {
         const { nonceLength } = def;
         if (nonceLength !== undefined) {

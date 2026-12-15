@@ -1,5 +1,6 @@
 import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual } from 'node:assert';
+import { Definitions as CipherDefinitions } from '../src/ciphers.ts';
 import * as js from '../src/targets/js/index.ts';
 import * as wasm from '../src/targets/wasm/index.ts';
 import * as wasm_threads from '../src/targets/wasm_threads/index.ts';
@@ -102,8 +103,7 @@ const batch = (len: number, seed = 0) => [
   bytes(len, seed + 2),
 ];
 
-const splitTag = (factory: any, data: Uint8Array) => {
-  const def = factory.getDefinition();
+const splitTag = (def: any, data: Uint8Array) => {
   if (!def.tagLength) return { ct: data, tag: undefined };
   if (def.tagLeft) {
     const tag = data.subarray(0, def.tagLength);
@@ -239,7 +239,7 @@ for (const [platform, mod] of Object.entries(PLATFORMS) as [keyof typeof PLATFOR
         should(spec.name, async () => {
           const refFactory = NOBLE[spec.name];
           const key = bytes(spec.keyLen, 251);
-          const def = ver.getDefinition();
+          const def = CipherDefinitions[spec.name as keyof typeof CipherDefinitions].def;
           const noStream = def.noStream;
           const tagLeft = !!def.tagLeft;
           for (const size of SIZES) {
@@ -269,7 +269,7 @@ for (const [platform, mod] of Object.entries(PLATFORMS) as [keyof typeof PLATFOR
               streamEncrypt(ver(key, ...args), parts, tagLeft),
               expEnc
             );
-            const { ct, tag } = splitTag(ver, expEnc);
+            const { ct, tag } = splitTag(def, expEnc);
             eq(
               `${spec.name} ${platform} stream.decrypt size=${size}`,
               streamDecrypt(ver(key, ...args), split(ct), tag),

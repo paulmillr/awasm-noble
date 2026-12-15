@@ -39,7 +39,6 @@ export type CipherFactory = ((key: Uint8Array, ...args: unknown[]) => Cipher) & 
   withAAD?: true;
   varSizeNonce?: boolean;
   getPlatform: () => string | undefined;
-  getDefinition: () => CipherDef<any>;
 };
 
 export type CipherParams = {
@@ -61,8 +60,6 @@ export type CipherStream = {
   destroy(): void;
   _cloneInto(to?: CipherStream): CipherStream;
   clone(): CipherStream;
-  saveState(): Uint8Array;
-  restoreState(state: Uint8Array): void;
 };
 
 type Dir = 'encrypt' | 'decrypt';
@@ -93,8 +90,6 @@ type CipherMod = {
   ): void;
   _worker_join?(mask: number): void;
   aadBlocks?(blocks: number, isLast: number, left: number): void;
-  macBlocks?(blocks: number, isLast: number, left: number): void;
-  tagInit?(): void;
   addPadding?(take: number, left: number, blockLen: number): number;
   verifyPadding?(take: number, blockLen: number): number;
 };
@@ -119,7 +114,6 @@ export type CipherDef<Mod> = CipherParams & {
   noOverlap?: boolean;
   noOutput?: boolean;
   noStream?: boolean;
-  twoPass?: boolean;
   validate?: (key: Uint8Array, ...args: unknown[]) => void;
   init: (
     mod: Mod,
@@ -157,7 +151,7 @@ export const mkCipher = <Mod extends CipherMod>(
   let BUFFER: Uint8Array;
   let STATE: Uint8Array;
   let maxBlocks = 0;
-  const { blockLen, tagLength, tagLeft, padding, noStream, twoPass } = def;
+  const { blockLen, tagLength, tagLeft, padding, noStream } = def;
   const multiPass = def.multiPass || 0;
   const multiPassResult = def.multiPassResult;
   const multiPassOut = def.multiPassOut;
@@ -398,91 +392,6 @@ export const mkCipher = <Mod extends CipherMod>(
         } finally {
           if (work2Owned && work2 !== work) cleanFast(work2);
           if (workOwned) cleanFast(work);
-          reset(maxWritten);
-        }
-      }
-      if (twoPass) {
-        if (!hasTag) throw new Error('missing tag length');
-        if (padding) throw new Error('padding with tag is not supported');
-        const macBlocks = m.macBlocks;
-        const tagInit = m.tagInit;
-        if (!macBlocks) throw new Error('missing macBlocks');
-        if (!tagInit) throw new Error('missing tagInit');
-        if (dir === 'decrypt' && !passedTag) throw new Error(def.tagError || 'invalid tag');
-        const tagPrefix = dir === 'encrypt' && tagLeft ? tagLen : 0;
-        const tagSuffix = dir === 'encrypt' && hasTag && !tagLeft ? tagLen : 0;
-        const outLen = tagPrefix + msg.length + tagSuffix;
-        const out = getOutput(outLen || 0, output, !!def.exactOutput);
-        let pos = 0;
-        let outPos = 0;
-        let maxWritten = 0;
-        let processed = false;
-        const runMac = (input: Uint8Array) => {
-          pos = 0;
-          processed = false;
-          while (pos < input.length) {
-            const remaining = input.length - pos;
-            const isLast = remaining <= maxBlocks * blockLen ? 1 : 0;
-            const blocks = isLast ? Math.ceil(remaining / blockLen) : maxBlocks;
-            const take = remaining < blocks * blockLen ? remaining : blocks * blockLen;
-            const left = blocks * blockLen - take;
-            if (take) copyFast(BUFFER, 0, input, pos, take);
-            if (left) BUFFER.fill(0, take, take + left);
-            macBlocks(blocks, isLast, left);
-            maxWritten = Math.max(maxWritten, blocks * blockLen);
-            pos += take;
-            processed = processed || blocks > 0 || isLast === 1;
-            if (isLast) break;
-          }
-          if (!processed) macBlocks(0, 1, 0);
-        };
-        const runCipher = (dir: Dir, input: Uint8Array, outBase: number) => {
-          pos = 0;
-          processed = false;
-          while (pos < input.length) {
-            const remaining = input.length - pos;
-            const isLast = remaining <= maxBlocks * blockLen ? 1 : 0;
-            const blocks = isLast ? Math.ceil(remaining / blockLen) : maxBlocks;
-            const take = remaining < blocks * blockLen ? remaining : blocks * blockLen;
-            const left = blocks * blockLen - take;
-            if (take) copyFast(BUFFER, 0, input, pos, take);
-            if (left) BUFFER.fill(0, take, take + left);
-            runBlocks(dir, blocks, isLast, left, -1);
-            if (take) {
-              copyFast(out, outBase + outPos, BUFFER, 0, take);
-              maxWritten = Math.max(maxWritten, blocks * blockLen);
-              outPos += take;
-            }
-            pos += take;
-            processed = processed || blocks > 0 || isLast === 1;
-            if (isLast) break;
-          }
-          if (!processed) runBlocks(dir, 0, 1, 0, -1);
-        };
-        try {
-          if (dir === 'encrypt') {
-            runMac(msg);
-            const tag = getTag();
-            tagInit();
-            outPos = 0;
-            runCipher('encrypt', msg, tagPrefix);
-            if (tagLeft) copyFast(out, 0, tag, 0, tagLen);
-            else copyFast(out, tagPrefix + msg.length, tag, 0, tagLen);
-            cleanInput();
-            return out;
-          }
-          const tagSeg = (m as any).segments['state.tag'] as Uint8Array;
-          tagSeg.set(passedTag as Uint8Array);
-          tagInit();
-          outPos = 0;
-          runCipher('decrypt', msg, 0);
-          runMac(out.subarray(0, msg.length));
-          const computed = getTag();
-          if (!equalBytes(computed, passedTag as Uint8Array))
-            throw new Error(def.tagError || 'invalid tag');
-          cleanInput();
-          return out.subarray(0, msg.length);
-        } finally {
           reset(maxWritten);
         }
       }
@@ -737,13 +646,6 @@ export const mkCipher = <Mod extends CipherMod>(
     }
     private _saveState() {
       copyFast(this.state, 0, STATE, 0, STATE.length);
-    }
-    saveState(): Uint8Array {
-      return copyBytes(this.state);
-    }
-    restoreState(state: Uint8Array): void {
-      if (state.length !== this.state.length) throw new Error('invalid state');
-      copyFast(this.state, 0, state, 0, state.length);
     }
     update(data: Uint8Array, output?: Uint8Array): Uint8Array {
       abytes(data);
@@ -1081,7 +983,6 @@ export const mkCipher = <Mod extends CipherMod>(
     tagLength: def.tagLength,
     varSizeNonce: def.varSizeNonce,
     getPlatform: () => platform,
-    getDefinition: () => def,
   });
   if (def.withAAD) cipherFactory.withAAD = true;
   return Object.freeze(cipherFactory) as CipherFactory;

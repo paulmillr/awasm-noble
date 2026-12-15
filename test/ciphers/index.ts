@@ -61,6 +61,7 @@ const BT = {
       SKIP.has(name) ||
       name.endsWith(': web') ||
       name.startsWith('aeskw') ||
+      name.includes('secretbox') ||
       (name === 'basic' && (suite.startsWith('chacha (') || suite.startsWith('poly1305 ('))) ||
       name.endsWith('owns the nonce (no reuse after caller mutation)')
     )

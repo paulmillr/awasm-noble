@@ -3,7 +3,7 @@
  * Doesn't contain WASM-specific/JS-specific code.
  * @module
  */
-import { getPbkdf2Fast, type HashInstance } from './hashes-abstract.ts';
+import { getPbkdf2Fast, getPbkdf2State, type HashInstance } from './hashes-abstract.ts';
 import { hmac } from './hmac.ts';
 import type { ARGON2, SCRYPT } from './targets/types.ts';
 import {
@@ -40,7 +40,6 @@ export type KDF<Opts extends KDFOpts> = ((
 ) => Uint8Array) & {
   async: (password: KDFInput, salt: KDFInput, opts: Opts) => Promise<Uint8Array>;
   getPlatform: () => string | undefined;
-  getDefinition: () => any;
 };
 
 /**
@@ -61,7 +60,6 @@ function mkKDF<O extends KDFOpts>(
     salt: Uint8Array,
     opts: O & { dkLen: number; maxmem: number }
   ) => Generator<unknown, Uint8Array, unknown>,
-  definition?: any,
   platform?: string
 ) {
   const cb = cb_ as (
@@ -89,7 +87,6 @@ function mkKDF<O extends KDFOpts>(
   });
   Object.assign(res, {
     getPlatform: () => platform,
-    getDefinition: () => definition,
   });
   return Object.freeze(res) as KDF<O>;
 }
@@ -174,8 +171,7 @@ function mkArgon2(
   type: Types,
   modFn: () => ARGON2,
   deps: { blake2b: HashInstance<any> },
-  platform: string,
-  definition?: any
+  platform: string
 ): KDF<ArgonOpts> {
   const { blake2b } = deps;
   let mod: ARGON2;
@@ -489,7 +485,6 @@ function mkArgon2(
       clean(...address_chunks, B_final, B, INDICES, REF_INDICES, REF_BLOCKS, INPUT_BLOCKS);
       return res;
     },
-    definition,
     platform
   ) satisfies KDF<ArgonOpts>;
 }
@@ -499,14 +494,12 @@ function mkArgon2(
  * @param modFn - backend module factory.
  * @param deps - required hash dependencies.
  * @param platform - backend platform label.
- * @param definition - definition object exposed through `getDefinition()`.
  * @returns Installed argon2d KDF surface.
  */
 export const mkArgon2d: (
   modFn: () => ARGON2,
   deps: { blake2b: HashInstance<any> },
-  platform: string,
-  definition?: any
+  platform: string
 ) => KDF<ArgonOpts> = /* @__PURE__ */ mkArgon2.bind(null, /* @__PURE__ */ (() => AT.Argon2d)());
 /** argon2i side-channel-resistant version. */
 /**
@@ -514,14 +507,12 @@ export const mkArgon2d: (
  * @param modFn - backend module factory.
  * @param deps - required hash dependencies.
  * @param platform - backend platform label.
- * @param definition - definition object exposed through `getDefinition()`.
  * @returns Installed argon2i KDF surface.
  */
 export const mkArgon2i: (
   modFn: () => ARGON2,
   deps: { blake2b: HashInstance<any> },
-  platform: string,
-  definition?: any
+  platform: string
 ) => KDF<ArgonOpts> = /* @__PURE__ */ mkArgon2.bind(null, /* @__PURE__ */ (() => AT.Argon2i)());
 /** argon2id combining i+d, the most popular version from RFC 9106 */
 /**
@@ -529,14 +520,12 @@ export const mkArgon2i: (
  * @param modFn - backend module factory.
  * @param deps - required hash dependencies.
  * @param platform - backend platform label.
- * @param definition - definition object exposed through `getDefinition()`.
  * @returns Installed argon2id KDF surface.
  */
 export const mkArgon2id: (
   modFn: () => ARGON2,
   deps: { blake2b: HashInstance<any> },
-  platform: string,
-  definition?: any
+  platform: string
 ) => KDF<ArgonOpts> = /* @__PURE__ */ mkArgon2.bind(null, /* @__PURE__ */ (() => AT.Argon2id)());
 
 // PBKDF2 copied from noble-hashes
@@ -589,18 +578,14 @@ export function pbkdf2(hash: HashInstance<any>): KDF<Pbkdf2Opts> {
       const view = createView(arr);
       const u = new Uint8Array(hash.outputLen);
       const fastChunk = c > 1 ? getPbkdf2Fast(hash as object) : undefined;
-      let iExport: any;
-      let oExport: any;
+      let iState: Uint8Array | undefined;
+      let oState: Uint8Array | undefined;
       let tBuf: Uint8Array | undefined;
       try {
-        let iState: Uint8Array | undefined;
-        let oState: Uint8Array | undefined;
         if (fastChunk) {
-          iExport = (PRF as any).iHash.exportState();
-          oExport = (PRF as any).oHash.exportState();
-          iState = iExport as Uint8Array;
-          oState = oExport as Uint8Array;
-          tBuf = new Uint8Array(hash.outputLen);
+          iState = getPbkdf2State((PRF as any).iHash);
+          oState = getPbkdf2State((PRF as any).oHash);
+          if (iState && oState) tBuf = new Uint8Array(hash.outputLen);
         }
         const callbackPer = hasProgress ? Math.max(Math.floor(total / 10000), 1) : 0;
         const maxStep = hasProgress ? callbackPer : isAsync ? 4096 : c - 1;
@@ -636,8 +621,8 @@ export function pbkdf2(hash: HashInstance<any>): KDF<Pbkdf2Opts> {
         }
         return DK;
       } finally {
-        if (iExport) hash.cleanState(iExport);
-        if (oExport) hash.cleanState(oExport);
+        if (iState) clean(iState);
+        if (oState) clean(oState);
         if (tBuf) clean(tBuf);
         PRF.destroy();
         PRFSalt.destroy();
@@ -668,14 +653,12 @@ export type ScryptOpts = KDFOpts & {
  * @param modFn - backend module factory.
  * @param deps - required hash dependencies.
  * @param platform - backend platform label.
- * @param definition - definition object exposed through `getDefinition()`.
  * @returns Installed scrypt KDF surface.
  */
 export function mkScrypt(
   modFn: () => SCRYPT,
   deps: { sha256: HashInstance<any> },
-  platform: string,
-  definition?: any
+  platform: string
 ): KDF<ScryptOpts> {
   const { sha256 } = deps;
   let mod: SCRYPT;
@@ -815,7 +798,6 @@ export function mkScrypt(
         clean(pass);
       }
     },
-    definition,
     platform
   ) satisfies KDF<ScryptOpts>;
 }

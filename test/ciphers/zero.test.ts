@@ -41,10 +41,7 @@ const ranges = (mem: Uint8Array, segments: Record<string, Uint8Array | Uint32Arr
 };
 
 const runCipher = (name: string, fn: any) => {
-  const def =
-    typeof fn?.getDefinition === 'function'
-      ? fn.getDefinition()
-      : CipherDefinitions[name as keyof typeof CipherDefinitions];
+  const def = CipherDefinitions[name as keyof typeof CipherDefinitions]?.def;
   if (!def) return;
   const key = tmp.subarray(0, 32);
   const nonce = def.nonceLength === undefined ? undefined : tmp.subarray(0, def.nonceLength);

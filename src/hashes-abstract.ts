@@ -6,7 +6,6 @@ import {
   aobject,
   abytes,
   anumber,
-  clean,
   copyBytes,
   copyFast,
   isBytes,
@@ -155,23 +154,10 @@ export type HashStreamOpts = OutputOpts & {
   /** Optional signal used to cancel stream consumption and wipe internal hash state. */
   signal?: AbortSignal;
 };
-/** Options accepted by multi-input hash APIs: `chunks` and `parallel`. */
-export type HashBatchOpts = OutputOpts & {
-  /**
-   * Opaque state from `create().exportState()`.
-   * The only supported use is passing it back to the same hash, platform, and library version.
-   */
-  prefixState?: HashState;
-};
 /** Options accepted by `parallel`, including caller-owned per-lane output views. */
 export type HashParallelOpts = Omit<OutputOpts, 'out'> & {
   /** Optional flat output buffer or one exact-size destination view per input lane. */
   out?: Uint8Array | Uint8Array[];
-  /**
-   * Opaque state from `create().exportState()`.
-   * The only supported use is passing it back to the same hash, platform, and library version.
-   */
-  prefixState?: HashState;
 };
 type ParallelOutput = {
   dkLen: number;
@@ -214,16 +200,6 @@ const checkParallelOutput = <Opts>(
 type CreateOutputOpts = Pick<OutputOpts, 'dkLen'>;
 type CreateOpts<Opts> = MergeOpts<Opts, CreateOutputOpts>;
 
-declare const HASH_STATE: unique symbol;
-/**
- * Opaque exported hash state; not necessarily a byte array.
- * The value is an owned cleanup handle for one hash/platform/version only.
- */
-export type HashState = {
-  /** Internal brand that prevents treating arbitrary values as exported hash states. */
-  readonly [HASH_STATE]: true;
-};
-
 /** Streaming hash instance returned by {@link HashInstance.create}. */
 export type HashStream<Opts> = {
   // streaming mode
@@ -256,11 +232,6 @@ export type HashStream<Opts> = {
   _cloneInto(to?: HashStream<Opts>): HashStream<Opts>;
   /** Clone the current stream state. */
   clone(): HashStream<Opts>;
-  /**
-   * Export an opaque state that can be reused as `prefixState` by this exact hash/platform/version.
-   * Callers must eventually pass it to `hash.cleanState(state)`.
-   */
-  exportState(): HashState;
   // Fixed-size in-place digest: writes only the digest prefix and returns nothing.
   /**
    * Finalize the stream and write the fixed-size digest into `buf`.
@@ -283,7 +254,7 @@ export type HashInstance<Opts> = Asyncify<
   (msg: Uint8Array, opts?: MergeOpts<Opts, OutputOpts>) => Uint8Array
 > & {
   // process multiple messages without concatBytes
-  chunks: Asyncify<(chunks: Uint8Array[], opts?: MergeOpts<Opts, HashBatchOpts>) => Uint8Array>;
+  chunks: Asyncify<(chunks: Uint8Array[], opts?: MergeOpts<Opts, OutputOpts>) => Uint8Array>;
   parallel: Asyncify<
     (chunks: Uint8Array[], opts?: MergeOpts<Opts, HashParallelOpts>) => Uint8Array[]
   >;
@@ -296,10 +267,7 @@ export type HashInstance<Opts> = Asyncify<
   stream: (input: HashStreamInput, opts?: MergeOpts<Opts, HashStreamOpts>) => Promise<Uint8Array>;
   // create() feeds initHash(), so dkLen must be valid before update().
   create: (opts?: CreateOpts<Opts>) => HashStream<Opts>;
-  /** Wipe and invalidate an opaque state returned by `create().exportState()`. */
-  cleanState: (state: HashState) => void;
   getPlatform: () => string | undefined;
-  getDefinition: () => HashDef<any, any>;
   blockLen: number;
   outputLen: number;
   // Whether this hash surface supports variable-length XOF output.
@@ -319,6 +287,10 @@ export type Pbkdf2FastFn = (
 const pbkdf2FastMap = /* @__PURE__ */ new WeakMap<object, () => Pbkdf2FastFn | undefined>();
 export function getPbkdf2Fast(hash: object): Pbkdf2FastFn | undefined {
   return pbkdf2FastMap.get(hash)?.();
+}
+const pbkdf2StateMap = /* @__PURE__ */ new WeakMap<object, () => Uint8Array>();
+export function getPbkdf2State(stream: object): Uint8Array | undefined {
+  return pbkdf2StateMap.get(stream)?.();
 }
 
 const abortReason = (signal: AbortSignal): unknown =>
@@ -526,10 +498,10 @@ export function mkHash<Mod extends HashMod, Opts>(
     msg: Uint8Array,
     opts?: MergeOpts<Opts, OutputOpts> & AsyncRunOpts
   ) => Promise<Uint8Array>;
-  let chunksImpl: (parts: Uint8Array[], opts?: Opts & HashBatchOpts) => Uint8Array;
+  let chunksImpl: (parts: Uint8Array[], opts?: Opts & OutputOpts) => Uint8Array;
   let chunksAsyncImpl: (
     parts: Uint8Array[],
-    opts?: Opts & HashBatchOpts & AsyncRunOpts
+    opts?: Opts & OutputOpts & AsyncRunOpts
   ) => Promise<Uint8Array>;
   let parallelImpl: (chunks: Uint8Array[], opts?: Opts & HashParallelOpts) => Uint8Array[];
   let parallelAsyncImpl: (
@@ -537,7 +509,6 @@ export function mkHash<Mod extends HashMod, Opts>(
     opts?: Opts & HashParallelOpts & AsyncRunOpts
   ) => Promise<Uint8Array[]>;
   let createImpl: (opts?: CreateOpts<Opts>) => HashStream<Opts>;
-  let cleanStateImpl: (state: HashState) => void;
   let pbkdf2ChunkImpl: Pbkdf2FastFn | undefined;
   let inited = false;
   function lazyInit() {
@@ -594,8 +565,6 @@ export function mkHash<Mod extends HashMod, Opts>(
       maxOutBlocks
     );
     if (parallelChunks < 1) throw new Error('wrong chunks');
-    type PrefixState = { state: Uint8Array; buf: Uint8Array };
-    const prefixStates = new WeakSet<Uint8Array>();
 
     function initialize(max: number, opts: MergeOpts<Opts, OutputOpts>, last = false) {
       try {
@@ -656,12 +625,11 @@ export function mkHash<Mod extends HashMod, Opts>(
         pos += take;
       } while (pos < msg.length); // no extra final take=0 pass
     }
-    function processMessages(parts: Uint8Array[], blocks: number, prefix?: PrefixState) {
+    function processMessages(parts: Uint8Array[], blocks: number) {
       // TODO: cleanup, garbage.
       const cap = (chunks * blockLen) | 0; // max bytes per batch
       // total length to keep isLast identical to single-buffer path
-      const prefixLen = prefix ? prefix.buf.length : 0;
-      let totalLen = prefixLen;
+      let totalLen = 0;
       for (let k = 0; k < parts.length; k++) totalLen += parts[k].length;
       // Preloaded blocks from init():
       // those are full blocks, already in BUFFER, and must NOT be treated as 'last'.
@@ -680,11 +648,6 @@ export function mkHash<Mod extends HashMod, Opts>(
         const take = Math.min(totalLen - pos, cap) | 0;
         // fill BUFFER[0..take) from parts[idx..] without concat
         let written = 0;
-        if (prefix && pos < prefixLen) {
-          const n = Math.min(take, prefixLen - pos) | 0;
-          copyFast(BUFFER, written, prefix.buf, pos, n);
-          written += n;
-        }
         while (written < take) {
           const cur = parts[idx];
           const rem = (cur.length - off) | 0;
@@ -717,24 +680,11 @@ export function mkHash<Mod extends HashMod, Opts>(
       chunkPos: number,
       chunkLen: number,
       blocks: number,
-      maxBlocks: number,
-      prefix?: PrefixState
+      maxBlocks: number
     ) {
       const chunks = maxBlocks - 2;
       if (chunks < 1) throw new Error('wrong chunks');
-      const prefixLen = prefix ? prefix.buf.length : 0;
-      const msgLen = msg[chunkPos].length;
-      const totalLen = prefixLen + msgLen;
-      const copyLane = (dst: number, lane: Uint8Array, pos: number, take: number) => {
-        let written = 0;
-        if (prefix && pos < prefixLen) {
-          const n = Math.min(take, prefixLen - pos);
-          copyFast(BUFFER, dst, prefix.buf, pos, n);
-          written += n;
-        }
-        if (written < take)
-          copyFast(BUFFER, dst + written, lane, pos + written - prefixLen, take - written);
-      };
+      const totalLen = msg[chunkPos].length;
       // Caller validates per-group size equality before touching module state.
       if (blocks > 0) {
         if (totalLen === 0) {
@@ -770,7 +720,13 @@ export function mkHash<Mod extends HashMod, Opts>(
               const bufBlockOff = curHalf * halfMax;
               const bufByteOff = bufBlockOff * blockLen;
               for (let i = 0; i < chunkLen; i++) {
-                copyLane(i * maxBlocks * blockLen + bufByteOff, msg[chunkPos + i], pos, halfBytes);
+                copyFast(
+                  BUFFER,
+                  i * maxBlocks * blockLen + bufByteOff,
+                  msg[chunkPos + i],
+                  pos,
+                  halfBytes
+                );
               }
               if (inFlight) {
                 _worker_join(inFlight);
@@ -797,7 +753,7 @@ export function mkHash<Mod extends HashMod, Opts>(
               }
               const take = rem;
               for (let i = 0; i < chunkLen; i++) {
-                copyLane(i * maxBlocks * blockLen, msg[chunkPos + i], pos, take);
+                copyFast(BUFFER, i * maxBlocks * blockLen, msg[chunkPos + i], pos, take);
               }
               // Join before padding() because padding reads per-lane byte counters updated by workers.
               if (inFlight) {
@@ -825,7 +781,7 @@ export function mkHash<Mod extends HashMod, Opts>(
       do {
         const take = Math.min(totalLen - pos, chunks * blockLen);
         for (let i = 0; i < chunkLen; i++) {
-          copyLane(i * maxBlocks * blockLen, msg[chunkPos + i], pos, take);
+          copyFast(BUFFER, i * maxBlocks * blockLen, msg[chunkPos + i], pos, take);
         }
         const isLast = pos + take == totalLen;
         // How many full/partial blocks do we have here? Can be zero.
@@ -930,20 +886,6 @@ export function mkHash<Mod extends HashMod, Opts>(
       // NOTE: it would be nice to return slices subarray here, but it is not free!
       return { out, maxWritten } as { out: Uint8Array[]; maxWritten: number };
     }
-    const stateBytes = (state: HashState) => {
-      if (!isBytes(state)) throw new Error('prefixState is not from this hash');
-      if (state.length < STATE.length) throw new Error('prefixState is too short');
-      // Byte-state backends serialize only `state || partialBlock`; a full block must be flushed.
-      if (state.length >= STATE.length + blockLen) throw new Error('prefixState is too long');
-      if (!prefixStates.has(state)) throw new Error('prefixState is not from this hash');
-      return state;
-    };
-    const prefixState = (opts = {} as Opts & (HashBatchOpts | HashParallelOpts)) => {
-      const raw = opts as Opts & (HashBatchOpts | HashParallelOpts);
-      if (raw.prefixState === undefined) return;
-      const state = stateBytes(raw.prefixState);
-      return { state: state.subarray(0, STATE.length), buf: state.subarray(STATE.length) };
-    };
     class StreamHash {
       canXOF: boolean;
       blockLen: number;
@@ -971,6 +913,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         this.outputLen = opts.outputLen;
         this.state = copyBytes(STATE);
         reset(0, 1, (opts.blocks || 0) * blockLen, outBlockLen, maxOutBlocks); // cleanup
+        pbkdf2StateMap.set(this, () => this.extractState());
       }
       private restoreState() {
         copyFast(STATE, 0, this.state, 0, STATE.length);
@@ -1132,11 +1075,9 @@ export function mkHash<Mod extends HashMod, Opts>(
       clone(): this {
         return this._cloneInto();
       }
-      exportState(): HashState {
+      private extractState(): Uint8Array {
         if (this.destroyed) throw new Error('Hash instance has been destroyed');
         if (this.finished) throw new Error('Hash#digest() has already been called');
-        // update() keeps one full tail block unprocessed for finalization; export must absorb it
-        // so a full-block prefix is represented only by the engine state plus a short leftover.
         if (this.pos === blockLen) {
           this.restoreState();
           copyFast(BUFFER, 0, this.buf, 0, blockLen);
@@ -1146,12 +1087,7 @@ export function mkHash<Mod extends HashMod, Opts>(
           this.buf.fill(0);
           reset(0, 1, 0, outBlockLen, maxOutBlocks);
         }
-        // Returned bytes are exactly `state || partialBlock`, with no outputLen, pos, or header.
-        const out = new Uint8Array(this.state.length + this.pos);
-        out.set(this.state);
-        if (this.pos) out.set(this.buf.subarray(0, this.pos), this.state.length);
-        prefixStates.add(out);
-        return out as unknown as HashState;
+        return copyBytes(this.state);
       }
     }
     const hashSync = (msg: Uint8Array, opts?: MergeOpts<Opts, OutputOpts>) => {
@@ -1194,41 +1130,24 @@ export function mkHash<Mod extends HashMod, Opts>(
       reset(0, 1, maxWritten, outBlockLen, maxOutBlocks);
       return res;
     };
-    const chunksSync = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) => {
+    const chunksSync = (parts: Uint8Array[], opts = {} as Opts & OutputOpts) => {
       if (!Array.isArray(parts)) throw new Error('expected array of messages');
-      let total = 0;
-      for (const p of parts) {
-        abytes(p);
-        total += p.length;
-      }
-      const prefix = prefixState(opts);
-      if (prefix && total === 0) throw new Error('prefixState requires a non-empty message');
+      for (const p of parts) abytes(p);
       const outChecked = checkOutputOpts(opts);
-      if (prefix) {
-        reset(0, 1, 0, outBlockLen, maxOutBlocks);
-        copyFast(STATE, 0, prefix.state, 0, prefix.state.length);
-        processMessages(parts, 0, prefix);
-      } else {
-        const { blocks } = initHash(opts, true);
-        processMessages(parts, blocks);
-      }
+      const { blocks } = initHash(opts, true);
+      processMessages(parts, blocks);
       const { out: res, maxWritten } = processOutput(opts, outChecked);
       reset(0, 1, maxWritten, outBlockLen, maxOutBlocks);
       return res;
     };
     const parallelSync = (chunks: Uint8Array[], opts = {} as Opts & HashParallelOpts) => {
       if (!Array.isArray(chunks)) throw new Error('expected array of messages');
-      const prefix = prefixState(opts);
-      if (prefix && chunks.length === 0)
-        throw new Error('prefixState requires a non-empty message');
       // Validate user input first. Wrong input must throw before touching module state/memory.
       for (let i = 0; i < chunks.length; i += parallelChunks) {
         const groupLen = Math.min(parallelChunks, chunks.length - i);
         for (let j = 0; j < groupLen; j++)
           if (!isBytes(chunks[i + j]))
             throw new Error(`expected Uint8Array, got type=${typeof chunks[i + j]}`);
-        if (prefix && chunks[i].length === 0)
-          throw new Error('prefixState requires a non-empty message');
         for (let j = 1; j < groupLen; j++) {
           if (chunks[i + j].length !== chunks[i].length)
             throw new Error('different sizes inside chunk');
@@ -1240,11 +1159,7 @@ export function mkHash<Mod extends HashMod, Opts>(
         const maxBlocks = Math.floor(BUFFER.length / (blockLen * groupLen));
         const maxOutBlocks = Math.floor(BUFFER.length / (outBlockLen * groupLen));
         let blocks = 0;
-        if (prefix) {
-          reset(0, groupLen, 0, outBlockLen, maxOutBlocks);
-          for (let j = 0; j < groupLen; j++)
-            copyFast(STATE_CHUNKS[j], 0, prefix.state, 0, prefix.state.length);
-        } else if (init) {
+        if (init) {
           reset(0, groupLen, 0, outBlockLen, maxOutBlocks);
           const i = initialize(maxBlocks, opts as any, true);
           if (i && i.blocks !== undefined) blocks = i.blocks;
@@ -1254,7 +1169,7 @@ export function mkHash<Mod extends HashMod, Opts>(
             copyFast(BUFFER, j * maxBlocks * blockLen, BUFFER, 0, blocks * blockLen);
           }
         }
-        processMessageParallel(chunks, i, groupLen, blocks, maxBlocks, prefix);
+        processMessageParallel(chunks, i, groupLen, blocks, maxBlocks);
         const { maxWritten } = processOutputParallel(groupLen, maxOutBlocks, outChecked, i);
         reset(0, groupLen, maxWritten, outBlockLen, maxOutBlocks);
       }
@@ -1293,7 +1208,7 @@ export function mkHash<Mod extends HashMod, Opts>(
     const chunksRun = mkAsync(function* (
       setup: AsyncSetup,
       parts: Uint8Array[],
-      opts = {} as Opts & HashBatchOpts & AsyncRunOpts
+      opts = {} as Opts & OutputOpts & AsyncRunOpts
     ) {
       const setupMode = setup as AsyncSetup & { isAsync?: boolean };
       if (!setupMode.isAsync && !opts?.onProgress) return chunksSync(parts, opts);
@@ -1338,10 +1253,10 @@ export function mkHash<Mod extends HashMod, Opts>(
       const rawOpts = (opts || {}) as MergeOpts<Opts, OutputOpts> & AsyncRunOpts;
       return hashRun.async(msg, rawOpts);
     };
-    chunksImpl = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) =>
-      chunksSync(parts, opts as Opts & HashBatchOpts);
-    chunksAsyncImpl = async (parts: Uint8Array[], opts?: Opts & HashBatchOpts & AsyncRunOpts) => {
-      const rawOpts = (opts || {}) as Opts & HashBatchOpts & AsyncRunOpts;
+    chunksImpl = (parts: Uint8Array[], opts = {} as Opts & OutputOpts) =>
+      chunksSync(parts, opts as Opts & OutputOpts);
+    chunksAsyncImpl = async (parts: Uint8Array[], opts?: Opts & OutputOpts & AsyncRunOpts) => {
+      const rawOpts = (opts || {}) as Opts & OutputOpts & AsyncRunOpts;
       return chunksRun.async(parts, rawOpts);
     };
     parallelImpl = (parts: Uint8Array[], opts = {} as Opts & HashParallelOpts) =>
@@ -1363,11 +1278,6 @@ export function mkHash<Mod extends HashMod, Opts>(
         blocks,
         outputLen,
       }) as HashStream<Opts>;
-    };
-    cleanStateImpl = (state: HashState) => {
-      const bytes = stateBytes(state);
-      clean(bytes);
-      prefixStates.delete(bytes);
     };
   }
   // Trampoline: init only on first usage
@@ -1399,16 +1309,11 @@ export function mkHash<Mod extends HashMod, Opts>(
     lazyInit();
     return createImpl(opts);
   };
-  cleanStateImpl = (state) => {
-    lazyInit();
-    return cleanStateImpl(state);
-  };
   const hash = ((msg, opts: MergeOpts<Opts, OutputOpts> | undefined = undefined) =>
     hashImpl(msg, opts as MergeOpts<Opts, OutputOpts>)) as HashInstance<Opts>;
-  const chunksFn = (parts: Uint8Array[], opts = {} as Opts & HashBatchOpts) =>
-    chunksImpl(parts, opts);
+  const chunksFn = (parts: Uint8Array[], opts = {} as Opts & OutputOpts) => chunksImpl(parts, opts);
   Object.assign(chunksFn, {
-    async: (parts: Uint8Array[], opts?: Opts & HashBatchOpts & AsyncRunOpts) =>
+    async: (parts: Uint8Array[], opts?: Opts & OutputOpts & AsyncRunOpts) =>
       chunksAsyncImpl(parts, opts),
   });
   const parallel = (chunks: Uint8Array[], opts = {} as Opts & HashParallelOpts) =>
@@ -1425,9 +1330,7 @@ export function mkHash<Mod extends HashMod, Opts>(
     stream: (input: HashStreamInput, opts?: MergeOpts<Opts, HashStreamOpts>) =>
       streamHash((o) => createImpl(o), outputLen, canXOF, input, opts),
     create: (opts = {} as CreateOpts<Opts>) => createImpl(opts),
-    cleanState: (state: HashState) => cleanStateImpl(state),
     getPlatform: () => platform,
-    getDefinition: () => def,
     canXOF: !!canXOF,
     outputLen,
     blockLen,

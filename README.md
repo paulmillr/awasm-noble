@@ -431,7 +431,7 @@ Contribution is easy!
 Async methods are named as `hash.async`, not `hashAsync`.
 Some functionality is not available in awasm-noble. Use noble packages for:
 keccakprg, rngAesCtr, rngChacha, kmac, cshake, turboshake, kt128, ff1,
-aeskw, aeskwp, chacha8, chacha12, chacha20orig, cmac, ghash, polyval, poly1305.
+aeskw, aeskwp, chacha8, chacha12, chacha20orig, secretbox, cmac, ghash, polyval, poly1305.
 
 - raw xor stream ciphers (chacha20/salsa20) use same object API as other ciphers: `cipher(key, nonce).encrypt/decrypt`.
   - in noble-ciphers they had separate xor-stream style API, while `ctr` had `encrypt/decrypt`, which was inconsistent
@@ -441,7 +441,6 @@ aeskw, aeskwp, chacha8, chacha12, chacha20orig, cmac, ghash, polyval, poly1305.
   - instead, `wasm_threads` backend uses internal block batching/threading where mode allows it
   - sequential modes (like CBC and similar dependency-chained paths) cannot be parallelized the same way
   - many AEAD modes still get strong speedups from parallelized encryption path, even when authentication path is sequential (GCM was just one example; same idea applies to SIV / XSalsa20-Poly1305 / others)
-- `secretbox` is alias to `xsalsa20poly1305` (for libsodium / nacl-style API naming), with `seal/open` methods.
 
 ### Deno and Web Workers
 

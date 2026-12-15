@@ -24,7 +24,7 @@ const LICENSE = fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8').
 const LICENSE_COMMENT = `/*!\n${LICENSE}\n*/\n`;
 const targetTypeImports = () =>
   [
-    `import type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance } from '../../hashes-abstract.ts';`,
+    `import type { OutputOpts, HashParallelOpts, HashStreamInput, HashStreamOpts, HashStream, HashDef, HashInstance } from '../../hashes-abstract.ts';`,
     `import type { Asyncify, KDFInput } from '../../utils.ts';`,
     `import type { BlakeOpts, Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
     `import type { Cipher, CipherDef, CipherFactory } from '../../ciphers-abstract.ts';`,
@@ -32,20 +32,12 @@ const targetTypeImports = () =>
   ].join('\n');
 const targetTypeExports = () =>
   [
-    `export type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance };`,
+    `export type { OutputOpts, HashParallelOpts, HashStreamInput, HashStreamOpts, HashStream, HashDef, HashInstance };`,
     `export type { Asyncify, KDFInput };`,
     `export type { BlakeOpts, Blake2Opts, Blake3Opts };`,
     `export type { Cipher, CipherDef, CipherFactory };`,
     `export type { KDF, ScryptOpts, ArgonOpts };`,
   ].join('\n');
-// JSR slow-types requires explicit public annotations on generated wrappers too.
-// Keep the helper aliases local to generated files so public signatures stay readable.
-const TARGET_TYPE_HELPERS = [
-  `type SecretBox = (key: Uint8Array, nonce: Uint8Array) => {`,
-  `  seal: Cipher['encrypt'];`,
-  `  open: Cipher['decrypt'];`,
-  `};`,
-].join('\n');
 const HASH_BLAKE1 = new Set(['blake224', 'blake256', 'blake384', 'blake512']);
 const hashType = (name: string) => {
   const wrap = (opts: string) => `HashInstance<${opts}>`;
@@ -171,8 +163,6 @@ MD5 architecture is similar to SHA1, with some differences:
   salsa20: `Salsa20 from original paper. 12-byte nonce.
 With smaller nonce, it's not safe to make it random (CSPRNG), due to collision chance.`,
   scrypt: ' Scrypt KDF',
-  secretbox: `Alias to xsalsa20poly1305, for compatibility with libsodium / nacl.
-Check out https://github.com/serenity-kit/noble-sodium for crypto_box.`,
   sha1: ' SHA1 (RFC 3174) legacy hash function. It was cryptographically broken.',
   sha224: ' SHA2-224 hash function from RFC 4634',
   sha256: `SHA2-256 hash function from RFC 4634. In JS it's the fastest: even faster than Blake3. Some info:
@@ -291,11 +281,6 @@ const DOC_TAGS_BY_NAME: Record<string, string[]> = {
     '@param opts - optional {@link OutputOpts} and {@link Blake3Opts} hash configuration.',
     '@returns Hash output bytes.',
   ],
-  secretbox: [
-    '@param key - secret key bytes.',
-    '@param nonce - nonce bytes.',
-    '@returns Configured secretbox helper.',
-  ],
 };
 const DOC_EXAMPLES: Record<string, string[]> = {
   blake3: [
@@ -360,10 +345,6 @@ const DOC_EXAMPLES: Record<string, string[]> = {
     "import { xsalsa20poly1305 } from '@awasm/noble';",
     'xsalsa20poly1305(new Uint8Array(32), new Uint8Array(24));',
   ],
-  secretbox: [
-    "import { secretbox } from '@awasm/noble';",
-    'secretbox(new Uint8Array(32), new Uint8Array(24));',
-  ],
 };
 const example = (name: string, kind: keyof typeof DOC_TAGS) => {
   const byName = DOC_EXAMPLES[name];
@@ -377,7 +358,7 @@ const mkDoc = (name: string, doc: string) => {
   const parsed = splitDoc(doc);
   const kind = GenericDefinitions[name]
     ? 'kdf'
-    : CipherDefinitions[name] || name === 'secretbox'
+    : CipherDefinitions[name]
       ? 'cipher'
       : 'hash';
   const tags = parsed.tags.length ? parsed.tags : DOC_TAGS_BY_NAME[name] || DOC_TAGS[kind];
@@ -404,18 +385,17 @@ type Mod = ReturnType<typeof js.wrapModule> | undefined;
 const targetDir = (name: string) => `./src/targets/${name}`;
 
 function buildPool() {
-  for (const [type, mod] of Object.entries(workers.buildPool())) {
-    const dir = type === 'wasm' ? 'wasm_threads' : type;
-    write(`${targetDir(dir)}/worker_pool.js`, mod.modFn);
-    if (mod.modFnType) write(`${targetDir(dir)}/worker_pool.d.ts`, mod.modFnType);
-  }
+  const mod = workers.buildPool().wasm;
+  if (!mod) return;
+  write(`${targetDir('wasm_threads')}/worker_pool.js`, mod.modFn);
+  if (mod.modFnType) write(`${targetDir('wasm_threads')}/worker_pool.d.ts`, mod.modFnType);
 }
 
 function buildTypeMod(mods: Record<string, any>) {
-  for (const [type, mod] of Object.entries(mods)) {
-    write(`${targetDir(type)}/type_mod.js`, mod.modFn);
-    if (mod.modFnType) write(`${targetDir(type)}/type_mod.d.ts`, mod.modFnType);
-  }
+  const mod = mods.js;
+  if (!mod) return;
+  write(`${targetDir('runtime')}/type_mod.js`, mod.modFn);
+  if (mod.modFnType) write(`${targetDir('runtime')}/type_mod.d.ts`, mod.modFnType);
 }
 
 async function main() {
@@ -424,7 +404,7 @@ async function main() {
   if (only.length) console.log('FILTER', only);
   else console.log('ALL MODULES');
 
-  const toBuild: BuildJob[] = [{ name: 'typeMod', cOpts: TYPE_MOD_OPTS, versions: ['wasm', 'js'] }];
+  const toBuild: BuildJob[] = [{ name: 'typeMod', cOpts: TYPE_MOD_OPTS, versions: ['js'] }];
   for (const k in MODULES) {
     if (only.length && !only.includes(k)) continue;
     const v = MODULES[k];
@@ -539,21 +519,10 @@ async function main() {
           `export const ${name}: ReturnType<typeof def_${name}> = /* @__PURE__ */ ${instance};`
         );
       }
-      // noble-sodium compatibility helper; keep it in platform modules and re-export from salsa module.
-      instances.push(
-        withDoc(
-          'secretbox',
-          `export const secretbox: SecretBox = (key: Uint8Array, nonce: Uint8Array) => {
-  const xs = xsalsa20poly1305(key, nonce);
-  return { seal: xs.encrypt, open: xs.decrypt };
-};`
-        )
-      );
       write(
         `${targetDir(ver)}/index.ts`,
         `${targetTypeImports()}
 ${Array.from(imports).join('\n')}
-${TARGET_TYPE_HELPERS}
 ${targetTypeExports()}
 ${Array.from(instances).join('\n')}`
       );
@@ -566,7 +535,7 @@ ${Array.from(instances).join('\n')}`
     const runtimeSpecs = new Set<string>();
     imports.add(`import { toRuntime } from '@awasm/compiler/runtime.js';`);
     imports.add(`import type * as TYPES from '../types.ts';`);
-    imports.add(`import typeMod from '../js/type_mod.js';`);
+    imports.add(`import typeMod from './type_mod.js';`);
     const instances: string[] = [];
     for (const name in MODULES) {
       const { fn, type } = MODULES[name];

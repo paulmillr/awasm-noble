@@ -2,7 +2,7 @@ import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, rejects, strictEqual } from 'node:assert';
 import { Worker } from 'node:worker_threads';
 import * as wasm from '../../src/targets/wasm/index.ts';
-import { concatBytes } from '../../src/utils.ts';
+import { concatBytes } from '@noble/hashes/utils.js';
 import { PLATFORMS, startTests } from '../platforms.ts';
 
 const bytes = (len: number, seed = 1) =>

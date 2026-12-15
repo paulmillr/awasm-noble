@@ -67,10 +67,7 @@ describe('runtime fast', () => {
       const wm = (wasm as any)[name];
       if (typeof rt !== 'function') throw new Error(`missing runtime cipher export: ${name}`);
       if (typeof wm !== 'function') throw new Error(`missing wasm cipher export: ${name}`);
-      const def =
-        typeof rt.getDefinition === 'function'
-          ? rt.getDefinition()
-          : CipherDefinitions[name as keyof typeof CipherDefinitions];
+      const def = CipherDefinitions[name as keyof typeof CipherDefinitions].def;
       const nonce =
         def.nonceLength === undefined ? undefined : parts.nonce.subarray(0, def.nonceLength);
       const msg =
@@ -83,16 +80,6 @@ describe('runtime fast', () => {
       deepStrictEqual(rtCtx.decrypt(rtEnc), msg);
       deepStrictEqual(wmCtx.decrypt(wmEnc), msg);
     }
-  });
-
-  should('secretbox', () => {
-    const nonce = parts.nonce.subarray(0, 24);
-    const msg = parts.msg.subarray(0, 48);
-    const rt = runtime.secretbox(parts.key32, nonce);
-    const wm = wasm.secretbox(parts.key32, nonce);
-    const sealed = rt.seal(msg);
-    deepStrictEqual(sealed, wm.seal(msg));
-    deepStrictEqual(rt.open(sealed), msg);
   });
 });
 

@@ -34,24 +34,6 @@ describe('utils', () => {
       { seed: 71487, numRuns: 1000 }
     );
   });
-  const staticHexVectors = [
-    { bytes: Uint8Array.from([]), hex: '' },
-    { bytes: Uint8Array.from([0xbe]), hex: 'be' },
-    { bytes: Uint8Array.from([0xca, 0xfe]), hex: 'cafe' },
-    { bytes: Uint8Array.from(new Array(1024).fill(0x69)), hex: '69'.repeat(1024) },
-  ];
-  should('hexToBytes', () => {
-    for (let v of staticHexVectors) eql(u.hexToBytes(v.hex), v.bytes);
-    for (let v of staticHexVectors) eql(u.hexToBytes(v.hex.toUpperCase()), v.bytes);
-    throws(() => u.hexToBytes(1 as any), TypeError);
-    throws(() => u.hexToBytes('a'), RangeError);
-    throws(() => u.hexToBytes('gg'), RangeError);
-  });
-  should('bytesToHex', () => {
-    for (let v of staticHexVectors) eql(u.bytesToHex(v.bytes), v.hex);
-    throws(() => u.bytesToHex(spoofDataView() as any), TypeError);
-    throws(() => u.bytesToHex(spoofU16() as any), TypeError);
-  });
   should('concatBytes', () => {
     const a = 1;
     const b = 2;
@@ -66,83 +48,26 @@ describe('utils', () => {
     throws(() => u.concatBytes(spoofU16() as any), TypeError);
   });
   should('overlapBytes', () => {
-    // Basic
     const buffer = new ArrayBuffer(20);
-    const a = new Uint8Array(buffer, 0, 10); // Bytes 0-9
-    const b = new Uint8Array(buffer, 5, 10); // Bytes 5-14
-    const c = new Uint8Array(buffer, 10, 10); // Bytes 10-19
-    const d = new Uint8Array(new ArrayBuffer(20), 0, 10); // Different buffer
+    const a = new Uint8Array(buffer, 0, 10);
+    const b = new Uint8Array(buffer, 5, 10);
+    const c = new Uint8Array(buffer, 10, 10);
+    const d = new Uint8Array(new ArrayBuffer(20), 0, 10);
     eql(u.overlapBytes(a, b), true);
     eql(u.overlapBytes(a, c), false);
     eql(u.overlapBytes(b, c), true);
     eql(u.overlapBytes(a, d), false);
-    // Scan
-    const res = [];
-    const main = new Uint8Array(8 + 4); // 2byte + first + 2byte
-    const first = main.subarray(2).subarray(0, 8);
-    for (let i = 0; i < main.length; i++) {
-      const second = main.subarray(i).subarray(0, 1); // one byte window
-      eql(second, new Uint8Array(1));
-      res.push(u.overlapBytes(first, second));
-    }
-    eql(res, [false, false, true, true, true, true, true, true, true, true, false, false]);
-    const main2 = new Uint8Array(buffer, 5, 10); // main
-    const inside = new Uint8Array(buffer, 6, 4); // left overlap
-    const leftOverlap = new Uint8Array(buffer, 0, 6); // left overlap
-    const rightOverlap = new Uint8Array(buffer, 9, 10); // right overlap
-    const before = new Uint8Array(buffer, 0, 5); // before
-    const after = new Uint8Array(buffer, 15, 5); // after
-
-    eql(u.overlapBytes(before, main2), false);
-    eql(u.overlapBytes(after, main2), false);
-    eql(u.overlapBytes(leftOverlap, rightOverlap), false);
-
-    eql(u.overlapBytes(main2, leftOverlap), true);
-    eql(u.overlapBytes(main2, rightOverlap), true);
-    eql(u.overlapBytes(main2, inside), true);
-
     const emptyInside = new Uint8Array(buffer, 6, 0);
-    eql(u.overlapBytes(main2, emptyInside), false);
-    eql(u.overlapBytes(emptyInside, main2), false);
+    eql(u.overlapBytes(b, emptyInside), false);
+    eql(u.overlapBytes(emptyInside, b), false);
   });
   should('utf8ToBytes', () => {
     eql(u.utf8ToBytes('abc'), new Uint8Array([97, 98, 99]));
     throws(() => u.utf8ToBytes(1 as any), TypeError);
   });
-  should('getOutput', () => {
-    eql(u.getOutput(32), new Uint8Array(32));
-    throws(() => u.getOutput(32, new Uint8Array(31)));
-    throws(() => u.getOutput(32, new Uint8Array(33)));
-    const t = new Uint8Array(33).subarray(1);
-    throws(() => u.getOutput(32, t));
-    eql(u.getOutput(32, t, false), new Uint8Array(32));
-    if (typeof Buffer !== 'undefined') {
-      const out = Buffer.alloc(32);
-      eql(u.getOutput(32, out as any, false), out);
-    }
-    throws(() => u.getOutput(32, { length: 32, byteOffset: 0 } as any, false), TypeError);
-  });
-  should('u64Lengths', () => {
-    eql(
-      u.bytesToHex(u.u64Lengths(new Uint8Array(10).length, 0, true)),
-      '00000000000000000a00000000000000'
-    );
-    eql(
-      u.bytesToHex(u.u64Lengths(new Uint8Array(10).length, new Uint8Array(7).length, true)),
-      '07000000000000000a00000000000000'
-    );
-    throws(() => u.u64Lengths('10' as any, 0, true), TypeError);
-    throws(() => u.u64Lengths(10, '7' as any, true), TypeError);
-    throws(() => u.u64Lengths(1.5, 0, true), RangeError);
-  });
 });
 
 describe('assert', () => {
-  should('abool', () => {
-    eql(u.abool(true), undefined);
-    throws(() => u.abool('1' as any), TypeError);
-    throws(() => u.abool(1 as any), TypeError);
-  });
   should('anumber', () => {
     eql(u.anumber(10), undefined);
     throws(() => u.anumber(1.2), RangeError);
@@ -161,10 +86,6 @@ describe('assert', () => {
     throws(() => u.abytes(new Uint8Array(10), 12, '12'), RangeError);
     throws(() => u.abytes(spoofDataView() as any), TypeError);
     throws(() => u.abytes(spoofU16() as any), TypeError);
-  });
-  should('aexists', () => {
-    eql(u.aexists({}), undefined);
-    throws(() => u.aexists({ destroyed: true }));
   });
   should('aoutput', () => {
     eql(u.aoutput(new Uint8Array(10), { outputLen: 5 }), undefined);

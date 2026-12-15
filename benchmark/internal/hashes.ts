@@ -7,7 +7,7 @@ import * as wasm from '../../src/targets/wasm/index.ts';
 import { hash as b3rs } from 'blake3-wasm-rs';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 
-import { hexToBytes } from '../../src/utils.ts';
+import { hexToBytes } from '@noble/hashes/utils.js';
 import { NOBLE } from '../../test/noble-all.ts';
 // hash wasm
 import * as hashWasm from 'hash-wasm';

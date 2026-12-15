@@ -1,7 +1,7 @@
 import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql } from 'node:assert';
 import { scryptSync as nodeScryptSync } from 'node:crypto';
-import { hexToBytes } from '../../src/utils.ts';
+import { hexToBytes } from '@noble/hashes/utils.js';
 import { sharePlatforms, startTests } from '../platforms.ts';
 
 const GB = 1024 * 1024 * 1024;

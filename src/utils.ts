@@ -2,7 +2,7 @@
  * Utilities: assertions, conversions.
  * @module
  */
-import type { HashInstance, HashState } from './hashes-abstract.ts';
+import type { HashInstance } from './hashes-abstract.ts';
 
 export function aobject<T extends object>(obj: unknown, kind: string): T {
   if (!(typeof obj === 'object' && obj !== null))
@@ -46,20 +46,6 @@ export function isBytes(a: unknown): a is Uint8Array {
       'BYTES_PER_ELEMENT' in a &&
       a.BYTES_PER_ELEMENT === 1)
   );
-}
-
-/**
- * Asserts something is boolean.
- * @param b - value to validate.
- * @throws On wrong argument types. {@link TypeError}
- * @example
- * ```ts
- * import { abool } from '@awasm/noble/utils.js';
- * abool(true);
- * ```
- */
-export function abool(b: boolean): void {
-  if (typeof b !== 'boolean') throw new TypeError(`boolean expected, not ${b}`);
 }
 
 /**
@@ -110,23 +96,6 @@ export function abytes(value: Uint8Array, length?: number, title: string = ''): 
 }
 
 /**
- * Asserts a hash-like instance has not been destroyed or finished.
- * @param instance - instance to validate.
- * @param checkFinished - whether to reject already-finished instances.
- * @throws If the documented runtime validation or state check fails. {@link Error}
- * @example
- * ```ts
- * import { aexists } from '@awasm/noble/utils.js';
- * aexists({ destroyed: false, finished: false });
- * ```
- */
-export function aexists(instance: any, checkFinished = true): void {
-  aobject(instance, 'instance');
-  if (instance.destroyed) throw new Error('Hash instance has been destroyed');
-  if (checkFinished && instance.finished) throw new Error('Hash#digest() has already been called');
-}
-
-/**
  * Asserts an output buffer is a byte array with sufficient capacity.
  * @param out - destination buffer.
  * @param instance - object exposing `outputLen`.
@@ -173,13 +142,6 @@ export function ahash<Opts>(h: HashInstance<Opts>): void {
   if (h.blockLen < 1) throw new Error('"blockLen" must be >= 1');
 }
 
-/** Compatibility alias matching noble-hashes `CHash<Instance, Opts>` consumers. */
-export type CHash<_T = any, Opts = undefined> = HashInstance<Opts>;
-/** Compatibility alias matching noble-hashes `CHashXOF<Instance, Opts>` consumers. */
-export type CHashXOF<_T = any, Opts = undefined> = HashInstance<Opts>;
-/** Opaque state returned by `hash.create().exportState()`. */
-export type { HashState };
-
 /** Generic type encompassing 8/16/32-byte arrays - but not 64-byte. */
 // prettier-ignore
 export type TypedArray = Int8Array | Uint8ClampedArray | Uint8Array |
@@ -213,26 +175,6 @@ export function u8(arr: TypedArray): Uint8Array {
  */
 export function u32(arr: TypedArray): Uint32Array {
   return new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
-}
-
-/**
- * Byte-swaps each 32-bit word on big-endian platforms.
- * @param arr - word array to normalize in place.
- * @returns The input array after any required byte swaps.
- * @example
- * ```ts
- * import { swap32IfBE } from '@awasm/noble/utils.js';
- * const words = new Uint32Array([0x11223344]);
- * swap32IfBE(words);
- * ```
- */
-export function swap32IfBE(arr: Uint32Array): Uint32Array {
-  if (isLE) return arr as Uint32Array;
-  for (let i = 0; i < arr.length; i++) {
-    const x = arr[i];
-    arr[i] = ((x << 24) | ((x & 0xff00) << 8) | ((x >>> 8) & 0xff00) | (x >>> 24)) >>> 0;
-  }
-  return arr as Uint32Array;
 }
 
 /**
@@ -320,127 +262,8 @@ export const __TEST: Readonly<{ assertLE: typeof assertLE }> = /* @__PURE__ */ O
   assertLE,
 });
 
-// Built-in hex conversion https://caniuse.com/mdn-javascript_builtins_uint8array_fromhex
-const hasHexBuiltin: boolean = /* @__PURE__ */ (() =>
-  // @ts-ignore
-  typeof Uint8Array.from([]).toHex === 'function' && typeof Uint8Array.fromHex === 'function')();
-
-// Array where index 0xf0 (240) is mapped to string 'f0'
-const hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) =>
-  i.toString(16).padStart(2, '0')
-);
-
-/**
- * Convert byte array to hex string. Uses built-in function, when available.
- * @param bytes - bytes to encode.
- * @returns Lowercase hex string.
- * @throws On wrong argument types. {@link TypeError}
- * @example
- * ```ts
- * import { bytesToHex } from '@awasm/noble/utils.js';
- * bytesToHex(Uint8Array.from([0xca, 0xfe, 0x01, 0x23]));
- * ```
- */
-export function bytesToHex(bytes: Uint8Array): string {
-  abytes(bytes);
-  // @ts-ignore
-  if (hasHexBuiltin) return bytes.toHex();
-  // pre-caching improves the speed 6x
-  let hex = '';
-  for (let i = 0; i < bytes.length; i++) {
-    hex += hexes[bytes[i]];
-  }
-  return hex;
-}
-
-// We use optimized technique to convert hex string to byte array
-const asciis = { _0: 48, _9: 57, A: 65, F: 70, a: 97, f: 102 } as const;
-function asciiToBase16(ch: number): number | undefined {
-  if (ch >= asciis._0 && ch <= asciis._9) return ch - asciis._0; // '2' => 50-48
-  if (ch >= asciis.A && ch <= asciis.F) return ch - (asciis.A - 10); // 'B' => 66-(65-10)
-  if (ch >= asciis.a && ch <= asciis.f) return ch - (asciis.a - 10); // 'b' => 98-(97-10)
-  return;
-}
-
-/**
- * Convert hex string to byte array. Uses built-in function, when available.
- * @param hex - hex string to decode.
- * @returns Decoded bytes.
- * @throws On wrong argument types. {@link TypeError}
- * @throws On wrong argument ranges or values. {@link RangeError}
- * @example
- * ```ts
- * import { hexToBytes } from '@awasm/noble/utils.js';
- * hexToBytes('cafe0123');
- * ```
- */
-export function hexToBytes(hex: string): Uint8Array {
-  if (typeof hex !== 'string') throw new TypeError('hex string expected, got ' + typeof hex);
-  if (hasHexBuiltin) {
-    try {
-      // @ts-ignore
-      return Uint8Array.fromHex(hex);
-    } catch (error) {
-      if (error instanceof SyntaxError) throw new RangeError(error.message);
-      throw error;
-    }
-  }
-  const hl = hex.length;
-  const al = hl / 2;
-  if (hl % 2) throw new RangeError('hex string expected, got unpadded hex of length ' + hl);
-  const array = new Uint8Array(al);
-  for (let ai = 0, hi = 0; ai < al; ai++, hi += 2) {
-    const n1 = asciiToBase16(hex.charCodeAt(hi));
-    const n2 = asciiToBase16(hex.charCodeAt(hi + 1));
-    if (n1 === undefined || n2 === undefined) {
-      const char = hex[hi] + hex[hi + 1];
-      throw new RangeError(
-        'hex string expected, got non-hex character "' + char + '" at index ' + hi
-      );
-    }
-    array[ai] = n1 * 16 + n2; // multiply first octet, e.g. 'a3' => 10*16+3 => 160 + 3 => 163
-  }
-  return array as Uint8Array;
-}
-
-/**
- * There is no setImmediate in browser and setTimeout is slow.
- * Call of async fn will return Promise, which will be fullfiled only on
- * next scheduler queue processing step and this is exactly what we need.
- * This yields to the Promise/microtask scheduler queue, not to timers or the full macrotask event loop.
- * @example
- * ```ts
- * import { nextTick } from '@awasm/noble/utils.js';
- * await nextTick();
- * ```
- */
-export const nextTick = async (): Promise<void> => {};
-
-/**
- * Returns control to the Promise/microtask scheduler every `tick` ms to avoid blocking long loops.
- * @param iters - number of loop iterations.
- * @param tick - maximum milliseconds to spend before yielding.
- * @param cb - callback invoked for each iteration index.
- */
-export async function asyncLoop(
-  iters: number,
-  tick: number,
-  cb: (i: number) => void
-): Promise<void> {
-  let ts = Date.now();
-  for (let i = 0; i < iters; i++) {
-    cb(i);
-    // Date.now() is not monotonic, so in case if clock goes backwards we return return control too
-    const diff = Date.now() - ts;
-    if (diff >= 0 && diff < tick) continue;
-    await nextTick();
-    ts += diff;
-  }
-}
-
 // Global symbols, but ts doesn't see them: https://github.com/microsoft/TypeScript/issues/31535
 declare const TextEncoder: any;
-declare const TextDecoder: any;
 
 /**
  * Converts string to bytes using UTF8 encoding.
@@ -465,115 +288,8 @@ export function utf8ToBytes(str: string): Uint8Array {
   }
 }
 
-/**
- * Convert byte array to string, assuming UTF8 encoding.
- * Input validation and malformed-sequence handling are delegated to TextDecoder:
- * invalid UTF-8 is replacement-decoded, not rejected.
- * @param bytes - bytes to decode.
- * @returns UTF-8 string.
- * @example
- * ```ts
- * import { bytesToUtf8 } from '@awasm/noble/utils.js';
- * bytesToUtf8(new Uint8Array([97, 98, 99]));
- * ```
- */
-export function bytesToUtf8(bytes: Uint8Array): string {
-  return new TextDecoder().decode(bytes);
-}
-
-/**
- * Checks whether a byte array is aligned to a 4-byte offset.
- * @param bytes - byte view to inspect.
- * @returns True when the view is 32-bit aligned.
- * @example
- * ```ts
- * import { isAligned32 } from '@awasm/noble/utils.js';
- * isAligned32(new Uint8Array(8));
- * ```
- */
-export function isAligned32(bytes: Uint8Array): boolean {
-  return bytes.byteOffset % 4 === 0;
-}
-
-/**
- * By default, returns u8a of expected length.
- * When `out` is specified, it checks it for validity and uses it.
- * @param expectedLength - expected output length in bytes.
- * @param out - optional caller-provided destination buffer.
- * @param onlyAligned - whether to require 32-bit alignment for `out`.
- * @returns Output buffer with the expected length.
- * @throws On wrong argument types. {@link TypeError}
- * @throws If a documented runtime validation or state check fails. {@link Error}
- * @example
- * ```ts
- * import { getOutput } from '@awasm/noble/utils.js';
- * getOutput(16);
- * ```
- */
-export function getOutput(
-  expectedLength: number,
-  out?: Uint8Array,
-  onlyAligned = true
-): Uint8Array {
-  if (out === undefined) return new Uint8Array(expectedLength);
-  // Keep Buffer/cross-realm Uint8Array support here instead of trusting a shape-compatible object.
-  abytes(out, undefined, 'output');
-  if (out.length !== expectedLength)
-    throw new Error(
-      '"output" expected Uint8Array of length ' + expectedLength + ', got: ' + out.length
-    );
-  if (onlyAligned && !isAligned32(out)) throw new Error('invalid output, must be aligned');
-  return out as Uint8Array;
-}
-
-/**
- * Encodes the AEAD length block as aadLength || dataLength.
- * Callers pass lengths already scaled to the mode's unit:
- * octets for ChaCha20-Poly1305, bits for GCM/GCM-SIV.
- * @param dataLength - encoded data length.
- * @param aadLength - encoded AAD length.
- * @param isLE - whether to write values in little-endian order.
- * @returns Encoded 16-byte length block.
- * @throws On wrong argument types. {@link TypeError}
- * @throws On wrong argument ranges or values. {@link RangeError}
- * @example
- * ```ts
- * import { u64Lengths } from '@awasm/noble/utils.js';
- * u64Lengths(16, 8, true);
- * ```
- */
-export function u64Lengths(dataLength: number, aadLength: number, isLE: boolean): Uint8Array {
-  // Reject coercible non-number lengths like '10' and true before BigInt(...) accepts them.
-  anumber(dataLength);
-  anumber(aadLength);
-  abool(isLE);
-  const num = new Uint8Array(16);
-  const view = createView(num);
-  view.setBigUint64(0, BigInt(aadLength), isLE);
-  view.setBigUint64(8, BigInt(dataLength), isLE);
-  return num as Uint8Array;
-}
-
 /** KDFs can accept string or Uint8Array for user convenience. */
 export type KDFInput = string | Uint8Array;
-
-/**
- * Helper for KDFs: consumes Uint8Array or string.
- * String inputs are UTF-8 encoded; byte-array inputs stay aliased to the caller buffer.
- * @param data - string or bytes input.
- * @param errorTitle - optional field name for byte validation.
- * @returns Byte representation of the input.
- * @throws On wrong argument types. {@link TypeError}
- * @example
- * ```ts
- * import { kdfInputToBytes } from '@awasm/noble/utils.js';
- * kdfInputToBytes('password');
- * ```
- */
-export function kdfInputToBytes(data: KDFInput, errorTitle = ''): Uint8Array {
-  if (typeof data === 'string') return utf8ToBytes(data);
-  return abytes(data, undefined, errorTitle);
-}
 
 /**
  * Copies several Uint8Arrays into one.
@@ -942,25 +658,6 @@ export function mkAsync<T extends any[], R>(
 }
 
 /**
- * Compares two byte arrays in kinda constant time once lengths already match.
- * Different lengths return false immediately.
- * @param a - first byte array.
- * @param b - second byte array.
- * @returns True when the byte arrays are equal.
- * @example
- * ```ts
- * import { equalBytes } from '@awasm/noble/utils.js';
- * equalBytes(new Uint8Array([1, 2]), new Uint8Array([1, 2]));
- * ```
- */
-export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}
-
-/**
  * Cryptographically secure PRNG. Uses internal OS-level `crypto.getRandomValues`.
  * @param bytesLength - number of random bytes to generate.
  * @returns Random bytes.
@@ -1013,12 +710,6 @@ export type AsyncCipher = {
    * @returns Promise resolving to plaintext bytes.
    */
   decrypt(ciphertext: Uint8Array): Promise<Uint8Array>;
-};
-
-/** Cipher with `output` argument which can optimize by doing 1 less allocation. */
-export type CipherWithOutput = Cipher & {
-  encrypt(plaintext: Uint8Array, output?: Uint8Array): Uint8Array;
-  decrypt(ciphertext: Uint8Array, output?: Uint8Array): Uint8Array;
 };
 
 type RemoveNonceInner<T extends any[], Ret> = ((...args: T) => Ret) extends (

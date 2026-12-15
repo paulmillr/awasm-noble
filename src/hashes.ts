@@ -556,28 +556,11 @@ function buildDefinitions<D extends Record<string, unknown>, M extends { [K in k
   return out;
 }
 export const Definitions = /* @__PURE__ */ buildDefinitions(defs, MOD_OF);
-// Generic definitions can be used for non-hash/cipher surfaces that still need
-// a specific wrapper function.
-// KDF stubs compare factory identity, so installed implementations carry the public wrapper here.
-export const scrypt = ((mod, deps, platform) =>
-  mkScrypt(mod, deps, platform, scrypt)) as typeof mkScrypt;
-export const argon2d = ((mod, deps, platform) =>
-  mkArgon2d(mod, deps, platform, argon2d)) as typeof mkArgon2d;
-export const argon2i = ((mod, deps, platform) =>
-  mkArgon2i(mod, deps, platform, argon2i)) as typeof mkArgon2i;
-export const argon2id = ((mod, deps, platform) =>
-  mkArgon2id(mod, deps, platform, argon2id)) as typeof mkArgon2id;
+export const scrypt = mkScrypt;
+export const argon2d = mkArgon2d;
+export const argon2i = mkArgon2i;
+export const argon2id = mkArgon2id;
 
-// type GenericDefinition<T, DEPS extends Record<string, any>, RET> = (
-//   mod: T,
-//   deps: DEPS,
-//   platform: string
-// ) => RET;
-
-// const genDefs = { scrypt, argon2d, argon2i, argon2id } satisfies Record<
-//   string,
-//   GenericDefinition<any, any, any>
-// >;
 export const GenericDefinitions = {
   scrypt: { mod: 'scrypt', deps: ['sha256'] },
   argon2d: { mod: 'argon2', deps: ['blake2b'] },

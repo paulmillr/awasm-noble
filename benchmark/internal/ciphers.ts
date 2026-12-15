@@ -7,7 +7,7 @@ import { createCipheriv, createDecipheriv } from 'node:crypto';
 import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
-import { concatBytes } from '../../src/utils.ts';
+import { concatBytes } from '@noble/hashes/utils.js';
 import { WP } from '../../src/workers.ts';
 import { NOBLE } from '../../test/noble-all.ts';
 import { buf, crossValidate } from './utils-ciphers.ts';
