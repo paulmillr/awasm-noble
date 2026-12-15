@@ -20,22 +20,6 @@
     "prettier": "3.10.2",
     "typescript": "7.0.2"
   },
-  "peerDependencies": {
-    "@awasm/compiler": "0.2.0",
-    "@noble/ciphers": "2.4.0",
-    "@noble/hashes": "2.4.0"
-  },
-  "peerDependenciesMeta": {
-    "@awasm/compiler": {
-      "optional": true
-    },
-    "@noble/ciphers": {
-      "optional": true
-    },
-    "@noble/hashes": {
-      "optional": true
-    }
-  },
   "scripts": {
     "benchmark": "node benchmark/1-hashes-ciphers.ts && node benchmark/2-parallel.ts",
     "build": "npm run build:targets && tsc && npm run format",
@@ -50,17 +34,13 @@
   "exports": {
     ".": "./index.js",
     "./js.js": "./js.js",
-    "./noble.js": "./noble.js",
     "./wasm.js": "./wasm.js",
     "./wasm_threads.js": "./wasm_threads.js",
-    "./runtime.js": "./runtime.js",
-    "./stub.js": "./stub.js",
     "./kdf.js": "./kdf.js",
     "./hmac.js": "./hmac.js",
     "./hkdf.js": "./hkdf.js",
     "./workers.js": "./workers.js",
-    "./utils.js": "./utils.js",
-    "./webcrypto.js": "./webcrypto.js"
+    "./utils.js": "./utils.js"
   },
   "engines": {
     "node": ">= 22.22.0"

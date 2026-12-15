@@ -7,7 +7,6 @@ Auditable WASM implementation of cryptographic hashes & ciphers.
 - 🔒 Auditable: reproducible binaries produced from JS source code
 - 🏎 Fast: [12 GB/s for BLAKE3](#speed), 6.8 GB/s for ChaCha20
 - 🔍 Reliable: tests from noble packages, zeroization tests
-- 🎫 Stubs: switch between wasm (simd) & wasm_threads (web workers) easily
 - 🔗 Synchronous by default, with optional async methods
 - 🦘 Includes SHA, RIPEMD, BLAKE, PBKDF, Scrypt, Argon2, Salsa, ChaCha, AES
 - 🪶 Lightweight: unused code is excluded from your builds
@@ -48,8 +47,8 @@ import { hmac } from '@awasm/noble/hmac.js';
 import { hkdf } from '@awasm/noble/hkdf.js';
 import {
   chacha20poly1305, xchacha20poly1305, xsalsa20poly1305, gcm, gcmsiv,
-  aessiv, ctr, cbc, cfb, ofb, ecb, aeskw, aeskwp,
-  cmac, chacha20, xchacha20, salsa20, xsalsa20, chacha8, ghash, polyval, poly1305,
+  aessiv, ctr, cbc, cfb, ofb, ecb,
+  chacha20, xchacha20, salsa20, xsalsa20,
 } from '@awasm/noble';
 
 blake3(new Uint8Array([0xca, 0xfe]));
@@ -60,7 +59,6 @@ blake3(new Uint8Array([0xca, 0xfe]));
 * [Usage](#usage)
   + [Interface](#interface)
   + [Backends: wasm, wasm_threads](#backends-wasm-wasm_threads)
-  + [Stubs](#stubs)
   + [Threads](#threads)
   + [Streaming](#streaming)
   + [Async](#async)
@@ -72,11 +70,9 @@ blake3(new Uint8Array([0xca, 0xfe]));
   + [Async ciphers with progress](#async-ciphers-with-progress)
   + [Streaming ciphers](#streaming-ciphers)
   + [Scrypt, Argon, PBKDF](#scrypt-argon-pbkdf)
-  + [MACs](#macs)
 * [Internals](#internals)
   + [Why one package for hashes & ciphers?](#why-one-package-for-hashes--ciphers)
   + [Differences from noble](#differences-from-noble)
-  + [Debugging: runtime backend](#debugging-runtime-backend)
   + [Deno and Web Workers](#deno-and-web-workers)
   + [Contributing](#contributing)
 * [Speed](#speed)
@@ -130,9 +126,6 @@ dec.update(streamed.data);
 dec.finish(streamed.tag);
 ```
 
-MACs (`poly1305` / `ghash` / `polyval` / `cmac`) are hash-like, with extra `key` option:
-`mac(msg, key|{ key })`, `mac.chunks(...)`, `mac.parallel(...)`, `mac.create(...)`.
-
 KDFs are `kdf(password, salt, opts?)` and `kdf.async(...)`.
 
 ### Backends: wasm, wasm_threads
@@ -150,38 +143,6 @@ for (const hash of [sha256, sha256wasm_threads]) {
     - Check out [`examples`](./examples) for node.js & vercel example of proper headers
 2. **wasm_threads:** identical to wasm, but faster due to web workers. Requires `Cross-Origin-Opener-Policy: same-origin` & `Cross-Origin-Embedder-Policy: require-corp` CORS policies to work.
     - Check out [`examples`](./examples) for node.js & vercel example of proper headers
-
-### Stubs
-
-Stubs allow using one high-level function call, while switching the internal backend
-as needed.
-
-Imagine you have a high-level library ("awasm-react"). It's not the best idea to use
-wasm methods there, because users of the library may not want wasm.
-
-Instead, you use stub, with (default) wasm inside. User then is able to switch the env any time
-to wasm_threads or other backend.
-
-```ts
-import { sha256 } from '@awasm/noble/stub.js';
-function hash() {
-  console.log(sha256(new Uint8Array([1, 2, 3]))); // generic
-}
-
-// Switch to WASM
-import { sha256 as sha256wasm } from '@awasm/noble';
-sha256.install(sha256wasm);
-hash();
-
-// Switch to threaded WASM
-import { sha256 as sha256threads } from '@awasm/noble/wasm_threads.js';
-sha256.install(sha256threads);
-hash();
-```
-
-`install(impl, { onlyMissing: true })` installs only when the stub is empty.
-This is intended for libraries that install a default backend, while preserving
-an implementation already chosen by the app.
 
 ### Threads
 
@@ -319,7 +280,7 @@ const data_ = chacha.decrypt(ciphertext);
 
 ```ts
 import { deepStrictEqual } from 'node:assert';
-import { gcm, gcmsiv, aessiv, ctr, cfb, cbc, ecb, aeskw, aeskwp } from '@awasm/noble';
+import { gcm, gcmsiv, aessiv, ctr, cfb, cbc, ecb } from '@awasm/noble';
 
 const plaintext = new Uint8Array(32).fill(16);
 const key = new Uint8Array(32).fill(1);
@@ -333,10 +294,6 @@ for (const cipher of [ctr, cbc, cfb]) {
   const ct = cipher(key, nonce16).encrypt(plaintext);
   deepStrictEqual(cipher(key, nonce16).decrypt(ct), plaintext);
 }
-const wrapped = aeskw(key.subarray(0, 16)).encrypt(key.subarray(0, 16));
-deepStrictEqual(aeskw(key.subarray(0, 16)).decrypt(wrapped), key.subarray(0, 16));
-const wrappedP = aeskwp(key.subarray(0, 16)).encrypt(key.subarray(0, 16));
-deepStrictEqual(aeskwp(key.subarray(0, 16)).decrypt(wrappedP), key.subarray(0, 16));
 deepStrictEqual(ecb(key).decrypt(ecb(key).encrypt(plaintext)), plaintext);
 ```
 
@@ -442,24 +399,6 @@ const scr3 = await scrypt.async(Uint8Array.from([1, 2, 3]), Uint8Array.from([4, 
 });
 ```
 
-### MACs
-
-```ts
-import { deepStrictEqual } from 'node:assert';
-import { cmac } from '@awasm/noble';
-import { poly1305 } from '@awasm/noble';
-import { ghash } from '@awasm/noble';
-
-const msg = new Uint8Array([1, 2, 3, 4]);
-const key32 = new Uint8Array(32).fill(12);
-const key16 = new Uint8Array(16).fill(13);
-
-const p = poly1305(msg, key32);
-const g = ghash(msg, key16);
-const c = cmac(msg, key16); // note order: (message, key)
-deepStrictEqual(poly1305.parallel([msg, msg], key32), [p, p]);
-```
-
 ## Internals
 
 To set up the repository:
@@ -491,33 +430,18 @@ Contribution is easy!
 
 Async methods are named as `hash.async`, not `hashAsync`.
 Some functionality is not available in awasm-noble. Use noble packages for:
-keccakprg, rngAesCtr, rngChacha, kmac, cshake, turboshake, kt128, ff1.
+keccakprg, rngAesCtr, rngChacha, kmac, cshake, turboshake, kt128, ff1,
+aeskw, aeskwp, chacha8, chacha12, chacha20orig, cmac, ghash, polyval, poly1305.
 
 - raw xor stream ciphers (chacha20/salsa20) use same object API as other ciphers: `cipher(key, nonce).encrypt/decrypt`.
   - in noble-ciphers they had separate xor-stream style API, while `ctr` had `encrypt/decrypt`, which was inconsistent
   - `@awasm/noble` keeps one shape for ctr/chacha/salsa to make switching modes simpler
-- `ofb` is available in `@awasm/noble` (`@awasm/noble/*/aes.js`), and is not present in noble-ciphers exports.
-- cmac also uses `(msg, key)` (instead of noble-ciphers `(key, msg)`) to unify with ghash/polyval/poly1305.
+- `ofb` is available in `@awasm/noble`, and is not present in noble-ciphers exports.
 - ciphers do not currently expose hash-like `.parallel(...)` API.
   - instead, `wasm_threads` backend uses internal block batching/threading where mode allows it
   - sequential modes (like CBC and similar dependency-chained paths) cannot be parallelized the same way
   - many AEAD modes still get strong speedups from parallelized encryption path, even when authentication path is sequential (GCM was just one example; same idea applies to SIV / XSalsa20-Poly1305 / others)
-- poly1305/ghash/polyval/cmac are separate MACs with hash-like API:
-  - direct: `mac(message, key)` or `mac(message, { key })`
-  - chunks: `mac.chunks([part1, part2], key)` or `mac.chunks([part1, part2], { key })`
-  - parallel: `mac.parallel([msg1, msg2], key)` or `mac.parallel([msg1, msg2], { key })`
-  - streaming: `mac.create(key).update(...).digest()` or `mac.create({ key }).update(...).digest()`
 - `secretbox` is alias to `xsalsa20poly1305` (for libsodium / nacl-style API naming), with `seal/open` methods.
-
-### Debugging: runtime backend
-
-`@awasm/noble/runtime.js` slowly executes module source code in-place, without
-compiled wasm. Tiny bundle size; useful only for debugging. Depends on `@awasm/compiler`.
-
-```ts
-import { sha256 } from '@awasm/noble/runtime.js';
-console.log(sha256(new Uint8Array([1, 2, 3])));
-```
 
 ### Deno and Web Workers
 

@@ -15,11 +15,6 @@ const CIPHER_MODS = Object.keys(MODULES).filter((k) => {
     fn.startsWith('genAes')
   );
 });
-const MAC_MODS = Object.keys(MODULES).filter((k) => {
-  const fn = MODULES[k as keyof typeof MODULES].fn;
-  return fn === 'genCmac' || fn === 'genGhash' || fn === 'genPolyval' || fn === 'genPoly1305';
-});
-const MACS = ['cmac', 'ghash', 'polyval', 'poly1305'] as const;
 
 const SKIP = (k: string) => k === 'rc' || k === 'constants' || k.startsWith('_worker');
 const tmp = new Uint8Array(128);
@@ -54,33 +49,9 @@ const runCipher = (name: string, fn: any) => {
   const key = tmp.subarray(0, 32);
   const nonce = def.nonceLength === undefined ? undefined : tmp.subarray(0, def.nonceLength);
   const ctx = nonce === undefined ? fn(key) : fn(key, nonce);
-  const msg =
-    name === 'aeskw' || name === 'aeskwp'
-      ? tmp.subarray(0, 16)
-      : name === 'ecb' || name === 'cbc'
-        ? tmp.subarray(0, 32)
-        : tmp.subarray(0, 48);
+  const msg = name === 'ecb' || name === 'cbc' ? tmp.subarray(0, 32) : tmp.subarray(0, 48);
   const enc = ctx.encrypt(msg);
   ctx.decrypt(enc);
-  if (name === 'aeskw' || name === 'aeskwp') {
-    const bad = enc.slice();
-    bad[0] ^= 1;
-    try {
-      ctx.decrypt(bad);
-    } catch {}
-  }
-};
-const runMac = (name: (typeof MACS)[number], fn: any) => {
-  const key =
-    name === 'cmac'
-      ? tmp.subarray(0, 32)
-      : name === 'poly1305'
-        ? tmp.subarray(0, 32)
-        : tmp.subarray(0, 16);
-  const msg = tmp.subarray(0, 64);
-  fn(msg, key);
-  fn.chunks([msg.subarray(0, 17), msg.subarray(17)], key);
-  fn.create(key).update(msg.subarray(0, 31)).update(msg.subarray(31)).digest();
 };
 
 should('ciphers memory zeroized after use', async () => {
@@ -95,18 +66,9 @@ should('ciphers memory zeroized after use', async () => {
         throw new Error(`cipher usage failed: ${name}_${ver}: ${(e as Error).message}`);
       }
     }
-    for (const name of MACS) {
-      const fn = (lib as Record<string, any>)[name];
-      if (typeof fn !== 'function') continue;
-      try {
-        runMac(name, fn);
-      } catch (e) {
-        throw new Error(`mac usage failed: ${name}_${ver}: ${(e as Error).message}`);
-      }
-    }
   }
   const leaks: string[] = [];
-  for (const mod of [...CIPHER_MODS, ...MAC_MODS]) {
+  for (const mod of CIPHER_MODS) {
     for (const ver of ['js', 'wasm', 'wasm_threads'] as const) {
       const curMod = (await import(`../../src/targets/${ver}/${mod}.js`)).default();
       const checkRanges = ranges(curMod.memory, curMod.segments);

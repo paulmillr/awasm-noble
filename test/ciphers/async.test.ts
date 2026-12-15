@@ -38,10 +38,7 @@ for (const name in PLATFORMS) {
     });
     should('ciphers preserve output with overlapping input', () => {
       for (const algorithm of [
-        'chacha8',
-        'chacha12',
         'chacha20',
-        'chacha20orig',
         'xchacha20',
         'salsa20',
         'xsalsa20',
@@ -189,41 +186,6 @@ for (const name in PLATFORMS) {
       deepStrictEqual(out, baseline);
     });
 
-    should('kwp async parity under async runner', async () => {
-      const plain = msgBig;
-      const baseline = p.aeskwp(key256).encrypt(plain);
-      const out = await p.aeskwp(key256).encrypt.async(plain, undefined, {
-        asyncTick: 0,
-        nextTick: async () => {
-          const k = new Uint8Array(32).fill(59);
-          p.aeskwp(k).encrypt(msg.subarray(0, 777));
-        },
-      });
-      deepStrictEqual(out, baseline);
-    });
-    should('kwp large input progress accounting (work buffer path)', async () => {
-      // This exercises the `totalLen > BUFFER.length` path in ciphers.ts for AES-KWP.
-      // Keep it robust to buffer size changes by reading module buffer length.
-      const modName = name === 'stubs' ? 'wasm' : name;
-      const mod = (await import(`../../src/targets/${modName}/aes_kwp.js`)).default();
-      const plain = Uint8Array.from(
-        { length: mod.segments.buffer.length },
-        (_, i) => (i * 11) & 0xff
-      );
-      let calls = 0;
-      let last = 0;
-      const enc = await p.aeskwp(key256).encrypt.async(plain, undefined, {
-        asyncTick: 0,
-        onProgress: (p) => {
-          calls++;
-          last = p;
-        },
-      });
-      if (calls < 1) throw new Error('expected onProgress to be called');
-      strictEqual(last, 1);
-      const dec = await p.aeskwp(key256).decrypt.async(enc, undefined, { asyncTick: 0 });
-      deepStrictEqual(dec, plain);
-    });
     should('gcm async invalid tag does not poison next run', async () => {
       const good = p.gcm(key256, nonce12, aad).encrypt(msg);
       const bad = good.slice();

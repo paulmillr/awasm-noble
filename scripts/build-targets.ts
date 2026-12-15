@@ -22,39 +22,36 @@ const DEF_COMPILER_OPTS = {
 };
 const LICENSE = fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8').trimEnd();
 const LICENSE_COMMENT = `/*!\n${LICENSE}\n*/\n`;
-const targetTypeImports = (ver: string) =>
+const targetTypeImports = () =>
   [
-    `import type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', Stub as HashStub' : ''} } from '../../hashes-abstract.ts';`,
+    `import type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance } from '../../hashes-abstract.ts';`,
     `import type { Asyncify, KDFInput } from '../../utils.ts';`,
     `import type { BlakeOpts, Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
-    `import type { Cipher, CipherDef, CipherFactory${ver === 'stub' ? ', CipherStub' : ''} } from '../../ciphers-abstract.ts';`,
+    `import type { Cipher, CipherDef, CipherFactory } from '../../ciphers-abstract.ts';`,
     `import type { KDF, ScryptOpts, ArgonOpts } from '../../kdf.ts';`,
   ].join('\n');
-const targetTypeExports = (ver: string) =>
+const targetTypeExports = () =>
   [
-    `export type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance${ver === 'stub' ? ', HashStub' : ''} };`,
+    `export type { OutputOpts, HashBatchOpts, HashStreamInput, HashStreamOpts, HashState, HashStream, HashDef, HashInstance };`,
     `export type { Asyncify, KDFInput };`,
     `export type { BlakeOpts, Blake2Opts, Blake3Opts };`,
-    `export type { Cipher, CipherDef, CipherFactory${ver === 'stub' ? ', CipherStub' : ''} };`,
+    `export type { Cipher, CipherDef, CipherFactory };`,
     `export type { KDF, ScryptOpts, ArgonOpts };`,
   ].join('\n');
 // JSR slow-types requires explicit public annotations on generated wrappers too.
 // Keep the helper aliases local to generated files so public signatures stay readable.
 const TARGET_TYPE_HELPERS = [
-  `type MACOpts = { key: Uint8Array } | Uint8Array;`,
   `type SecretBox = (key: Uint8Array, nonce: Uint8Array) => {`,
   `  seal: Cipher['encrypt'];`,
   `  open: Cipher['decrypt'];`,
   `};`,
 ].join('\n');
 const HASH_BLAKE1 = new Set(['blake224', 'blake256', 'blake384', 'blake512']);
-const HASH_MAC = new Set(['poly1305', 'cmac', 'ghash', 'polyval']);
-const hashType = (name: string, stub = false) => {
-  const wrap = (opts: string) => `HashInstance<${opts}>${stub ? ` & HashStub<${opts}>` : ''}`;
+const hashType = (name: string) => {
+  const wrap = (opts: string) => `HashInstance<${opts}>`;
   if (HASH_BLAKE1.has(name)) return wrap('BlakeOpts');
   if (name === 'blake2s' || name === 'blake2b') return wrap('Blake2Opts');
   if (name === 'blake3') return wrap('Blake3Opts');
-  if (HASH_MAC.has(name)) return wrap('MACOpts');
   return wrap('undefined');
 };
 // Should be avail in worker
@@ -116,14 +113,6 @@ ${data}`
 }
 
 const DOCS: Record<string, string> = {
-  aeskw: `AES-KW (key-wrap). Injects static IV into plaintext, adds counter, encrypts 6 times.
-Reduces block size from 16 to 8 bytes.
-For padded version, use aeskwp.
-[RFC 3394](https://www.rfc-editor.org/rfc/rfc3394/),
-[NIST.SP.800-38F](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-38F.pdf).`,
-  aeskwp: `AES-KW, but with padding and allows random keys.
-Second u32 of IV is used as counter for length.
-[RFC 5649](https://www.rfc-editor.org/rfc/rfc5649)`,
   aessiv: `**SIV**: Synthetic Initialization Vector (SIV) Authenticated Encryption
 Nonce is derived from the plaintext and AAD using the S2V function.
 See [RFC 5297](https://datatracker.ietf.org/doc/html/rfc5297.html).`,
@@ -144,17 +133,12 @@ previous block of ciphertext before encryption.
 Hard to use: requires proper padding and an IV. Unauthenticated: needs MAC.`,
   cfb: `CFB: Cipher Feedback Mode. The input for the block cipher is the previous cipher output.
 Unauthenticated: needs MAC.`,
-  chacha12: ' Reduced 12-round chacha, described in original paper.',
   chacha20: `ChaCha stream cipher. Conforms to RFC 8439 (IETF, TLS). 12-byte nonce, 4-byte counter.
 With smaller nonce, it's not safe to make it random (CSPRNG), due to collision chance.`,
-  chacha20orig: ' Original, non-RFC chacha20 from DJB. 8-byte nonce, 8-byte counter.',
   chacha20poly1305: `ChaCha20-Poly1305 from RFC 8439.
 
 Unsafe to use random nonces under the same key, due to collision chance.
 Prefer XChaCha instead.`,
-  chacha8: ' Reduced 8-round chacha, described in original paper.',
-  cmac: `AES-CMAC (Cipher-based Message Authentication Code).
-Specs: [RFC 4493](https://www.rfc-editor.org/rfc/rfc4493.html).`,
   ctr: `**CTR** (Counter Mode): Turns a block cipher into a stream cipher using a counter and IV (nonce).
 Efficient and parallelizable. Requires a unique nonce per encryption. Unauthenticated: needs MAC.`,
   ecb: `**ECB** (Electronic Codebook): Deterministic encryption; identical plaintext blocks yield
@@ -169,7 +153,6 @@ c) MAC can be forged: see Poly1305 documentation.`,
 Repeating nonces reveal only the fact plaintexts are identical.
 Also suffers from GCM issues: key wear-out limits & MAC forging.
 See [RFC 8452](https://www.rfc-editor.org/rfc/rfc8452).`,
-  ghash: ' GHash MAC for AES-GCM.',
   keccak_224: ' keccak-224 hash function.',
   keccak_256: ' keccak-256 hash function. Different from SHA3-256.',
   keccak_384: ' keccak-384 hash function.',
@@ -182,8 +165,6 @@ MD5 architecture is similar to SHA1, with some differences:
 - Non-linear index selection: huge speed-up for unroll
 - Per round constants: more memory accesses, additional speed-up for unroll`,
   ofb: ' OFB mode for AES block cipher.',
-  poly1305: ' Poly1305 MAC from RFC 8439.',
-  polyval: ' Polyval MAC for AES-SIV.',
   ripemd160: `RIPEMD-160 - a legacy hash function from 1990s.
 * https://homes.esat.kuleuven.be/~bosselae/ripemd160.html
 * https://homes.esat.kuleuven.be/~bosselae/ripemd160/pdf/AB-9601/AB-9601.pdf`,
@@ -324,22 +305,6 @@ const DOC_EXAMPLES: Record<string, string[]> = {
     'const mac = blake3(data, { key: new Uint8Array(32) });',
     'const kdf = blake3(data, { context: new Uint8Array([1, 2, 3]) });',
   ],
-  poly1305: [
-    "import { poly1305 } from '@awasm/noble';",
-    'poly1305(new Uint8Array([1, 2, 3]), { key: new Uint8Array(32) });',
-  ],
-  cmac: [
-    "import { cmac } from '@awasm/noble';",
-    'cmac(new Uint8Array([1, 2, 3]), { key: new Uint8Array(16) });',
-  ],
-  ghash: [
-    "import { ghash } from '@awasm/noble';",
-    'ghash(new Uint8Array([1, 2, 3]), { key: new Uint8Array(16) });',
-  ],
-  polyval: [
-    "import { polyval } from '@awasm/noble';",
-    'polyval(new Uint8Array([1, 2, 3]), { key: new Uint8Array(16) });',
-  ],
   scrypt: [
     "import { scrypt } from '@awasm/noble';",
     "scrypt('password', 'salt', { N: 16, r: 1, p: 1, dkLen: 32 });",
@@ -367,8 +332,6 @@ const DOC_EXAMPLES: Record<string, string[]> = {
     'gcmsiv(new Uint8Array(16), new Uint8Array(12));',
   ],
   aessiv: ["import { aessiv } from '@awasm/noble';", 'aessiv(new Uint8Array(32));'],
-  aeskw: ["import { aeskw } from '@awasm/noble';", 'aeskw(new Uint8Array(16));'],
-  aeskwp: ["import { aeskwp } from '@awasm/noble';", 'aeskwp(new Uint8Array(16));'],
   salsa20: [
     "import { salsa20 } from '@awasm/noble';",
     'salsa20(new Uint8Array(32), new Uint8Array(8));',
@@ -376,18 +339,6 @@ const DOC_EXAMPLES: Record<string, string[]> = {
   xsalsa20: [
     "import { xsalsa20 } from '@awasm/noble';",
     'xsalsa20(new Uint8Array(32), new Uint8Array(24));',
-  ],
-  chacha8: [
-    "import { chacha8 } from '@awasm/noble';",
-    'chacha8(new Uint8Array(32), new Uint8Array(12));',
-  ],
-  chacha12: [
-    "import { chacha12 } from '@awasm/noble';",
-    'chacha12(new Uint8Array(32), new Uint8Array(12));',
-  ],
-  chacha20orig: [
-    "import { chacha20orig } from '@awasm/noble';",
-    'chacha20orig(new Uint8Array(32), new Uint8Array(8));',
   ],
   chacha20: [
     "import { chacha20 } from '@awasm/noble';",
@@ -510,10 +461,9 @@ async function main() {
   });
 
   // Collect versions
-  const versions = new Set();
+  const versions = new Set<string>();
   iter((name, ver, mod) => versions.add(ver));
   versions.add('runtime');
-  versions.add('stub');
   // Write instances
   if (!only.length) {
     for (const ver of versions) {
@@ -528,73 +478,55 @@ async function main() {
       for (const name in HashDefinitions) {
         const { mod } = HashDefinitions[name];
         if (!BMODULES[mod]) throw new Error(`unknown module ${mod} in ${name}`);
-        if (ver === 'stub') {
-          importAdd(name, `import { mkHashStub } from '../../hashes-abstract.ts';`);
-        } else importAdd(name, `import { mkHash } from '../../hashes-abstract.ts';`);
-        //if (!MODULES[mod][ver]) continue; // no version for this module!
+        importAdd(name, `import { mkHash } from '../../hashes-abstract.ts';`);
         importAdd(name, `import {${name} as def_${name}} from '../../hashes.ts';`);
         if (ver.includes('threads')) {
           importAdd(name, `import {${'WP'} as pool} from '../../workers.ts';`);
         }
         if (ver === 'runtime') {
           importAdd(name, `import { ${mod} as mod_${name} } from './runtime.ts';`);
-        } else if (ver === 'stub') {
-          // no module for stub
         } else {
           importAdd(name, `import mod_${name} from './${mod}.js';`);
         }
         let instance = `mkHash(mod_${name}, def_${name}, '${ver}')`;
         if (ver.includes('threads')) {
           instance = `mkHash(/* @__PURE__ */ mod_${name}.bind(null, {}, pool), def_${name}, '${ver}')`;
-        } else if (ver === 'stub') {
-          instance = `mkHashStub(def_${name})`;
         }
         instanceAdd(
           name,
-          `export const ${name}: ${hashType(name, ver === 'stub')} = /* @__PURE__ */ ${instance};`
+          `export const ${name}: ${hashType(name)} = /* @__PURE__ */ ${instance};`
         );
       }
       for (const name in CipherDefinitions) {
         const { mod } = CipherDefinitions[name];
         if (!BMODULES[mod]) throw new Error(`unknown module ${mod} in ${name}`);
-        if (ver === 'stub') {
-          importAdd(name, `import { mkCipherStub } from '../../ciphers-abstract.ts';`);
-        } else importAdd(name, `import { mkCipher } from '../../ciphers-abstract.ts';`);
-        //if (!MODULES[mod][ver]) continue; // no version for this module!
+        importAdd(name, `import { mkCipher } from '../../ciphers-abstract.ts';`);
         importAdd(name, `import {${name} as def_${name}} from '../../ciphers.ts';`);
         if (ver.includes('threads')) {
           importAdd(name, `import {${'WP'} as pool} from '../../workers.ts';`);
         }
         if (ver === 'runtime') {
           importAdd(name, `import { ${mod} as mod_${name} } from './runtime.ts';`);
-        } else if (ver === 'stub') {
-          // no module for stub
         } else {
           importAdd(name, `import mod_${name} from './${mod}.js';`);
         }
         let instance = `mkCipher(mod_${name}, def_${name}, '${ver}')`;
         if (ver.includes('threads')) {
           instance = `mkCipher(/* @__PURE__ */ mod_${name}.bind(null, {}, pool), def_${name}, '${ver}')`;
-        } else if (ver === 'stub') {
-          instance = `mkCipherStub(def_${name})`;
         }
         instanceAdd(
           name,
-          `export const ${name}: CipherFactory${ver === 'stub' ? ' & CipherStub' : ''} = /* @__PURE__ */ ${instance};`
+          `export const ${name}: CipherFactory = /* @__PURE__ */ ${instance};`
         );
       }
       for (const name in GenericDefinitions) {
-        const { mod, deps, stub } = GenericDefinitions[name];
+        const { mod, deps } = GenericDefinitions[name];
         if (!BMODULES[mod]) throw new Error(`unknown module ${mod} in ${name}`);
-        //if (!MODULES[mod][ver]) continue; // no version for this module!
         importAdd(name, `import {${name} as def_${name}} from '../../hashes.ts';`);
-        if (ver === 'stub') importAdd(name, `import {${stub.fn}} from '../../${stub.path}';`);
         if (ver.includes('threads'))
           importAdd(name, `import {${'WP'} as pool} from '../../workers.ts';`);
         if (ver === 'runtime') {
           importAdd(name, `import { ${mod} as mod_${name} } from './runtime.ts';`);
-        } else if (ver === 'stub') {
-          // no module for stub
         } else {
           importAdd(name, `import mod_${name} from './${mod}.js';`);
         }
@@ -602,7 +534,6 @@ async function main() {
         let instance = `def_${name}(mod_${name}, ${depsObj}, '${ver}')`;
         if (ver.includes('threads'))
           instance = `def_${name}(/* @__PURE__ */ mod_${name}.bind(null, {}, pool), ${depsObj}, '${ver}')`;
-        else if (ver === 'stub') instance = `${stub.fn}(def_${name});`;
         instanceAdd(
           name,
           `export const ${name}: ReturnType<typeof def_${name}> = /* @__PURE__ */ ${instance};`
@@ -620,10 +551,10 @@ async function main() {
       );
       write(
         `${targetDir(ver)}/index.ts`,
-        `${targetTypeImports(ver)}
+        `${targetTypeImports()}
 ${Array.from(imports).join('\n')}
 ${TARGET_TYPE_HELPERS}
-${targetTypeExports(ver)}
+${targetTypeExports()}
 ${Array.from(instances).join('\n')}`
       );
     }

@@ -6,8 +6,6 @@ import * as nobleLegacy from '@noble/hashes/legacy.js';
 import * as nobleSha2 from '@noble/hashes/sha2.js';
 import * as nobleSha3 from '@noble/hashes/sha3.js';
 // Ciphers
-import * as noblePoly from '@noble/ciphers/_poly1305.js';
-import * as noblePolyval from '@noble/ciphers/_polyval.js';
 import * as nobleAes from '@noble/ciphers/aes.js';
 import * as nobleChacha from '@noble/ciphers/chacha.js';
 import * as nobleSalsa from '@noble/ciphers/salsa.js';
@@ -59,14 +57,10 @@ export const NOBLE = {
   salsa20: xorCipher(nobleSalsa.salsa20),
   xsalsa20: xorCipher(nobleSalsa.xsalsa20),
   xsalsa20poly1305: nobleSalsa.xsalsa20poly1305,
-  chacha8: xorCipher(nobleChacha.chacha8),
-  chacha12: xorCipher(nobleChacha.chacha12),
-  chacha20orig: xorCipher(nobleChacha.chacha20orig),
   chacha20: xorCipher(nobleChacha.chacha20),
   xchacha20: xorCipher(nobleChacha.xchacha20),
   chacha20poly1305: nobleChacha.chacha20poly1305,
   xchacha20poly1305: nobleChacha.xchacha20poly1305,
-  poly1305: noblePoly.poly1305,
   // Ciphers/AES
   ctr: nobleAes.ctr,
   ecb: nobleAes.ecb,
@@ -75,10 +69,4 @@ export const NOBLE = {
   gcm: nobleAes.gcm,
   gcmsiv: nobleAes.gcmsiv,
   aessiv: nobleAes.aessiv,
-  aeskw: nobleAes.aeskw,
-  aeskwp: nobleAes.aeskwp,
-  // MAC
-  cmac: nobleAes.cmac,
-  polyval: noblePolyval.polyval,
-  ghash: noblePolyval.ghash,
 };

@@ -1,7 +1,5 @@
 import { describe, should } from '@paulmillr/jsbt/test.js';
-import { deepStrictEqual as eql, rejects, strictEqual, throws } from 'node:assert';
-import * as noble from '../../src/noble.ts';
-import * as webcrypto from '../../src/webcrypto.ts';
+import { deepStrictEqual as eql, strictEqual, throws } from 'node:assert';
 import type { HashInstance, HashState } from '../../src/hashes-abstract.ts';
 import { concatBytes } from '../../src/utils.ts';
 import { PLATFORMS } from '../platforms.ts';
@@ -30,7 +28,7 @@ const canExportPrefix = (hash: HashInstance<any>) => {
     return false;
   }
 };
-const platforms = { ...PLATFORMS, noble } as Record<string, Record<string, HashInstance<any>>>;
+const platforms = PLATFORMS as Record<string, Record<string, HashInstance<any>>>;
 const hashNames = Object.keys(platforms.js).filter((name) => {
   for (const platformName in platforms) {
     const hash = platforms[platformName][name];
@@ -315,25 +313,6 @@ describe('prefixState contract', () => {
     throws(() => PLATFORMS.wasm.sha256.parallel([suffix], { prefixState: state }));
     throws(() => PLATFORMS.wasm.sha256.chunks([suffix], { prefixState: state }));
     PLATFORMS.js.sha256.cleanState(state);
-  });
-
-  should('webcrypto: prefixState is rejected by async chunks and parallel', async () => {
-    const state = new Uint8Array(1) as unknown as HashState;
-    await rejects(() => webcrypto.sha256.chunks.async([suffix], { prefixState: state }));
-    await rejects(() => webcrypto.sha256.parallel.async([suffix], { prefixState: state }));
-    throws(() => webcrypto.sha256.cleanState(state));
-  });
-
-  should('webcrypto: parallel writes into output view arrays', async () => {
-    const len = 17;
-    const exp = await Promise.all(batch.map((msg) => webcrypto.sha256.async(msg, { dkLen: len })));
-    const viewsBase = new Uint8Array(7 + batch.length * (len + 5));
-    const views = batch.map((_, i) =>
-      viewsBase.subarray(7 + i * (len + 5), 7 + i * (len + 5) + len)
-    );
-    const got = await webcrypto.sha256.parallel.async(batch, { dkLen: len, out: views });
-    strictEqual(got, views);
-    for (let i = 0; i < batch.length; i++) eql(views[i], exp[i]);
   });
 });
 

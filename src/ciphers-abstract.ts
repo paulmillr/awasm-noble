@@ -3,9 +3,7 @@
  * @module
  */
 import {
-  abool,
   abytes,
-  clean,
   cleanFast,
   copyBytes,
   copyFast,
@@ -42,23 +40,7 @@ export type CipherFactory = ((key: Uint8Array, ...args: unknown[]) => Cipher) & 
   varSizeNonce?: boolean;
   getPlatform: () => string | undefined;
   getDefinition: () => CipherDef<any>;
-  isSupported?: () => boolean | Promise<boolean>;
 };
-type InstallOpts = { onlyMissing?: boolean };
-/** Installable cipher stub used by the `stub` platform. */
-export type CipherStub = {
-  /**
-   * Install a branded cipher implementation into this stub.
-   * @param impl - Cipher implementation created by an awasm cipher constructor.
-   * @param opts - {@link InstallOpts}; `onlyMissing` leaves an existing implementation unchanged.
-   */
-  install: (impl: CipherFactory, opts?: InstallOpts) => void;
-};
-const brandSet = new WeakSet<object>();
-const isBranded = (x: unknown): x is object =>
-  typeof x === 'function' || (typeof x === 'object' && x !== null)
-    ? brandSet.has(x as object)
-    : false;
 
 export type CipherParams = {
   blockSize?: number;
@@ -122,9 +104,7 @@ export type CipherDef<Mod> = CipherParams & {
   tagLeft?: boolean;
   dataOffset?: number;
   exactOutput?: boolean;
-  paddingLeft?: number;
   padding?: boolean;
-  padFull?: boolean;
   multiPass?: number;
   multiPassResult?: boolean | { encrypt?: boolean; decrypt?: boolean };
   multiPassOut?: { encrypt?: number; decrypt?: number };
@@ -182,9 +162,6 @@ export const mkCipher = <Mod extends CipherMod>(
   const multiPassResult = def.multiPassResult;
   const multiPassOut = def.multiPassOut;
   const hasTag = !!tagLength;
-  const paddingLeft = def.paddingLeft || 0;
-  const padFull = def.padFull !== undefined ? def.padFull : true;
-  const padZeroOk = !!paddingLeft || !padFull;
   const lengthError = (dir: Dir) =>
     def.lengthError || (dir === 'encrypt' ? def.lengthErrorEnc : def.lengthErrorDec);
   const padError = () => def.padError || def.lengthError || 'invalid padding';
@@ -284,129 +261,6 @@ export const mkCipher = <Mod extends CipherMod>(
       const m = mod;
       if (multiPass && def.dataOffset)
         throw new Error('multiPass with dataOffset is not supported');
-      if (multiPass && paddingLeft) {
-        if (!m.addPadding || !m.verifyPadding) throw new Error('missing padding');
-        const rem = msg.length % blockLen;
-        const pad =
-          padding && dir === 'encrypt' && !disablePadding
-            ? rem === 0
-              ? padFull
-                ? blockLen
-                : 0
-              : blockLen - rem
-            : 0;
-        const totalLen = dir === 'encrypt' ? paddingLeft + msg.length + pad : msg.length;
-        if (totalLen > BUFFER.length) {
-          // Use a work buffer to support KWP large inputs with padding.
-          const work = new Uint8Array(totalLen);
-          if (dir === 'encrypt') {
-            if (msg.length) copyFast(work, paddingLeft, msg, 0, msg.length);
-            if (pad) work.fill(0, paddingLeft + msg.length, paddingLeft + msg.length + pad);
-            m.addPadding(msg.length, pad, blockLen);
-            copyFast(work, 0, BUFFER, 0, paddingLeft);
-          } else {
-            copyFast(work, 0, msg, 0, msg.length);
-          }
-          const totalBlocks = totalLen / blockLen;
-          const rBlocks = totalBlocks - 1;
-          const maxR = maxBlocks - 1;
-          if (maxR < 1) throw new Error('blockLen is too large for buffer');
-          const a = new Uint8Array(paddingLeft);
-          copyFast(a, 0, work, 0, paddingLeft);
-          let maxWritten = 0;
-          try {
-            for (let round = 0; round < multiPass; round++) {
-              if (dir === 'encrypt') {
-                let pos = 0;
-                while (pos < rBlocks) {
-                  const chunkR = Math.min(maxR, rBlocks - pos);
-                  const start = paddingLeft + pos * blockLen;
-                  const bytes = chunkR * blockLen;
-                  copyFast(BUFFER, 0, a, 0, paddingLeft);
-                  copyFast(BUFFER, paddingLeft, work, start, bytes);
-                  const roundBase = round * rBlocks + pos + 1;
-                  // `runBlocks` may throw on decrypt integrity/padding checks.
-                  // Mark the touched prefix first so reset still scrubs on exceptional exits.
-                  maxWritten = Math.max(maxWritten, paddingLeft + bytes);
-                  runBlocks(dir, chunkR + 1, 1, 0, roundBase);
-                  copyFast(a, 0, BUFFER, 0, paddingLeft);
-                  copyFast(work, start, BUFFER, paddingLeft, bytes);
-                  pos += chunkR;
-                }
-              } else {
-                let pos = rBlocks;
-                while (pos > 0) {
-                  const chunkR = Math.min(maxR, pos);
-                  const start = paddingLeft + (pos - chunkR) * blockLen;
-                  const bytes = chunkR * blockLen;
-                  copyFast(BUFFER, 0, a, 0, paddingLeft);
-                  copyFast(BUFFER, paddingLeft, work, start, bytes);
-                  const roundBase = (multiPass - 1 - round) * rBlocks + pos;
-                  // `runBlocks` may throw on decrypt integrity/padding checks.
-                  // Mark the touched prefix first so reset still scrubs on exceptional exits.
-                  maxWritten = Math.max(maxWritten, paddingLeft + bytes);
-                  runBlocks(dir, chunkR + 1, 1, 0, roundBase);
-                  copyFast(a, 0, BUFFER, 0, paddingLeft);
-                  copyFast(work, start, BUFFER, paddingLeft, bytes);
-                  pos -= chunkR;
-                }
-              }
-              copyFast(work, 0, a, 0, paddingLeft);
-            }
-            if (dir === 'decrypt') {
-              copyFast(BUFFER, 0, a, 0, paddingLeft);
-              const gotPad = m.verifyPadding(totalLen, blockLen);
-              if (gotPad > blockLen || (!padZeroOk && gotPad === 0)) throw new Error(padError());
-              const outLen = totalLen - paddingLeft - gotPad;
-              const out = getOutput(totalLen - paddingLeft, output, !!def.exactOutput);
-              copyFast(out, 0, work, paddingLeft, outLen);
-              cleanInput();
-              return out.subarray(0, outLen);
-            }
-            const out = getOutput(totalLen, output, !!def.exactOutput);
-            copyFast(out, 0, work, 0, totalLen);
-            cleanInput();
-            return out;
-          } finally {
-            cleanFast(work);
-            cleanFast(a);
-            reset(maxWritten);
-          }
-        }
-        const blocks = Math.ceil(totalLen / blockLen);
-        if (blocks * blockLen !== totalLen)
-          throw new Error(lengthError(dir) || 'invalid data length');
-        let maxWritten = 0;
-        try {
-          // This branch writes/reads [0..totalLen) in the module buffer.
-          // If decrypt integrity checks throw, scrub the full touched prefix instead of
-          // leaving ciphertext/plaintext in buffer.
-          maxWritten = totalLen;
-          if (dir === 'encrypt') {
-            if (msg.length) copyFast(BUFFER, paddingLeft, msg, 0, msg.length);
-            if (pad) BUFFER.fill(0, paddingLeft + msg.length, paddingLeft + msg.length + pad);
-            m.addPadding(msg.length, pad, blockLen);
-            // Run all rounds inside the module when paddingLeft is used.
-            runBlocks(dir, blocks, 1, 0, 0xffffffff);
-            const out = getOutput(totalLen, output, !!def.exactOutput);
-            copyFast(out, 0, BUFFER, 0, totalLen);
-            cleanInput();
-            return out;
-          }
-          if (msg.length) copyFast(BUFFER, 0, msg, 0, msg.length);
-          // Run all rounds inside the module when paddingLeft is used.
-          runBlocks(dir, blocks, 1, 0, 0xffffffff);
-          const gotPad = m.verifyPadding(totalLen, blockLen);
-          if (gotPad > blockLen || (!padZeroOk && gotPad === 0)) throw new Error(padError());
-          const outLen = totalLen - paddingLeft - gotPad;
-          const out = getOutput(outLen, output, !!def.exactOutput);
-          copyFast(out, 0, BUFFER, paddingLeft, outLen);
-          cleanInput();
-          return out;
-        } finally {
-          reset(maxWritten);
-        }
-      }
       if (multiPass) {
         if (padding && dir === 'decrypt' && !disablePadding && msg.length % blockLen !== 0)
           throw new Error(lengthError('decrypt') || 'invalid data length');
@@ -418,9 +272,7 @@ export const mkCipher = <Mod extends CipherMod>(
         const pad =
           padding && dir === 'encrypt' && !disablePadding
             ? rem === 0
-              ? padFull
-                ? blockLen
-                : 0
+              ? blockLen
               : blockLen - rem
             : 0;
         const cipherOutLen = msg.length + pad;
@@ -495,7 +347,7 @@ export const mkCipher = <Mod extends CipherMod>(
           if (applyVerify) {
             if (!m.verifyPadding) throw new Error('missing padding');
             const pad = m.verifyPadding(lastBytes, blockLen);
-            if (pad > blockLen || (!padZeroOk && pad === 0)) {
+            if (pad > blockLen || pad === 0) {
               if (outPos) cleanFast(output, outPos);
               throw new Error(padError());
             }
@@ -634,49 +486,6 @@ export const mkCipher = <Mod extends CipherMod>(
           reset(maxWritten);
         }
       }
-      if (paddingLeft) {
-        if (!m.addPadding || !m.verifyPadding) throw new Error('missing padding');
-        const rem = msg.length % blockLen;
-        const pad =
-          padding && dir === 'encrypt' && !disablePadding
-            ? rem === 0
-              ? padFull
-                ? blockLen
-                : 0
-              : blockLen - rem
-            : 0;
-        const totalLen = dir === 'encrypt' ? paddingLeft + msg.length + pad : msg.length;
-        if (totalLen > BUFFER.length) throw new Error('input is too large');
-        const blocks = Math.ceil(totalLen / blockLen);
-        if (blocks * blockLen !== totalLen)
-          throw new Error(lengthError(dir) || 'invalid data length');
-        let maxWritten = 0;
-        try {
-          if (dir === 'encrypt') {
-            if (msg.length) copyFast(BUFFER, paddingLeft, msg, 0, msg.length);
-            if (pad) BUFFER.fill(0, paddingLeft + msg.length, paddingLeft + msg.length + pad);
-            m.addPadding(msg.length, pad, blockLen);
-            runBlocks(dir, blocks, 1, 0, -1);
-            const out = getOutput(totalLen, output, !!def.exactOutput);
-            copyFast(out, 0, BUFFER, 0, totalLen);
-            maxWritten = Math.max(maxWritten, totalLen);
-            cleanInput();
-            return out;
-          }
-          if (msg.length) copyFast(BUFFER, 0, msg, 0, msg.length);
-          runBlocks(dir, blocks, 1, 0, -1);
-          const gotPad = m.verifyPadding(totalLen, blockLen);
-          if (gotPad > blockLen || (!padZeroOk && gotPad === 0)) throw new Error(padError());
-          const outLen = totalLen - paddingLeft - gotPad;
-          const out = getOutput(outLen, output, !!def.exactOutput);
-          copyFast(out, 0, BUFFER, paddingLeft, outLen);
-          maxWritten = Math.max(maxWritten, totalLen);
-          cleanInput();
-          return out;
-        } finally {
-          reset(maxWritten);
-        }
-      }
       if (padding && dir === 'decrypt' && !disablePadding && msg.length % blockLen !== 0)
         throw new Error(lengthError('decrypt') || 'invalid data length');
       if (padding && dir === 'decrypt' && !disablePadding && msg.length === 0)
@@ -687,9 +496,7 @@ export const mkCipher = <Mod extends CipherMod>(
       const pad =
         padding && dir === 'encrypt' && !disablePadding
           ? rem === 0
-            ? padFull
-              ? blockLen
-              : 0
+            ? blockLen
             : blockLen - rem
           : 0;
       const cipherOutLen = msg.length + pad;
@@ -861,7 +668,7 @@ export const mkCipher = <Mod extends CipherMod>(
         if (padding && dir === 'decrypt' && !disablePadding) {
           if (!m.verifyPadding) throw new Error('missing padding');
           const pad = m.verifyPadding(lastBytes, blockLen);
-          if (pad > blockLen || (!padZeroOk && pad === 0)) {
+          if (pad > blockLen || pad === 0) {
             if (outTouched) cleanFast(out, outTouched);
             throw new Error(padError());
           }
@@ -1277,231 +1084,5 @@ export const mkCipher = <Mod extends CipherMod>(
     getDefinition: () => def,
   });
   if (def.withAAD) cipherFactory.withAAD = true;
-  brandSet.add(cipherFactory);
   return Object.freeze(cipherFactory) as CipherFactory;
 };
-
-type AsyncCipherImpl = {
-  encrypt: (data: Uint8Array) => Promise<Uint8Array>;
-  decrypt: (data: Uint8Array) => Promise<Uint8Array>;
-};
-
-const cipherSyncError = () => {
-  throw new Error('sync is not supported');
-};
-
-const copyCipherOutput = (res: Uint8Array, out?: Uint8Array): Uint8Array => {
-  if (!out) return res as Uint8Array;
-  if (out.length < res.length) throw new Error('output is too small');
-  if (out === res) return out as Uint8Array;
-  out.set(res.subarray(0, res.length), 0);
-  clean(res);
-  return out as Uint8Array;
-};
-
-export const mkCipherNoble = <Mod extends CipherMod>(
-  def_: CipherDef<Mod>,
-  init_: (key: Uint8Array, ...args: unknown[]) => Cipher,
-  platform = 'noble'
-): CipherFactory => {
-  const def = def_ as CipherDef<Mod>;
-  const init = init_ as (key: Uint8Array, ...args: unknown[]) => Cipher;
-  const factory = ((key: Uint8Array, ...args: unknown[]) => {
-    abytes(key, undefined, 'key');
-    if (def.nonceLength !== undefined) {
-      const nonce = args[0] as Uint8Array;
-      abytes(nonce, def.varSizeNonce ? undefined : def.nonceLength, 'nonce');
-    }
-    const aadStart = def.nonceLength !== undefined ? 1 : 0;
-    if (!def.withAAD) {
-      for (let i = aadStart; i < args.length; i++)
-        if (isBytes(args[i])) throw new Error('AAD not supported');
-    }
-    if (def.withAAD && args[aadStart] !== undefined)
-      abytes(args[aadStart] as Uint8Array, undefined, 'AAD');
-    if (def.validate) def.validate(key, ...args);
-    const impl = init(key, ...args);
-    let used = false;
-    const mk = (dir: Dir, run: (data: Uint8Array, output?: Uint8Array) => Uint8Array) => {
-      const fn = (data: Uint8Array, output?: Uint8Array) => {
-        abytes(data);
-        if (output !== undefined && def.noOutput) throw new Error('cipher output not supported');
-        if (output !== undefined) abytes(output, undefined, 'output');
-        if (dir === 'encrypt') {
-          if (used) throw new Error('cannot encrypt() twice with same key + nonce');
-          used = true;
-        }
-        const tagLen = def.tagLength || 0;
-        const exactLen =
-          tagLen && dir === 'encrypt'
-            ? data.length + tagLen
-            : tagLen && dir === 'decrypt'
-              ? data.length - tagLen
-              : data.length;
-        // Native tag-left wrappers either reject `out` or use a pretag buffer layout.
-        const runOut =
-          output !== undefined && !def.padding && !def.tagLeft && output.length === exactLen
-            ? output
-            : undefined;
-        const res = (run as (data: Uint8Array, output?: Uint8Array) => Uint8Array)(data, runOut);
-        if (output && def.exactOutput && output.length !== res.length)
-          throw new Error(
-            '"output" expected Uint8Array of length ' + res.length + ', got: ' + output.length
-          );
-        return copyCipherOutput(res, output);
-      };
-      let runAsync:
-        | ReturnType<
-            typeof mkAsync<
-              [Uint8Array, Uint8Array | undefined, AsyncRunOpts | undefined],
-              Uint8Array
-            >
-          >
-        | undefined;
-      Object.assign(fn, {
-        async: (data: Uint8Array, output?: Uint8Array, opts?: AsyncRunOpts) =>
-          (
-            runAsync ||
-            (runAsync = mkAsync(function* (
-              setup: AsyncSetup,
-              data: Uint8Array,
-              output?: Uint8Array,
-              opts?: AsyncRunOpts
-            ) {
-              const setupMode = setup as AsyncSetup & { isAsync?: boolean };
-              if (!setupMode.isAsync && !opts?.onProgress) return fn(data, output);
-              const tick = !setupMode.isAsync
-                ? !opts?.onProgress
-                  ? (setupMode({ total: 0 }), (_inc?: number) => false)
-                  : setupMode({ total: data.length, onProgress: opts.onProgress })
-                : setupMode({
-                    total: data.length,
-                    asyncTick: opts?.asyncTick,
-                    onProgress: opts?.onProgress,
-                    nextTick: opts?.nextTick,
-                  });
-              const out = fn(data, output);
-              if ((setupMode.isAsync || !!opts?.onProgress) && tick(data.length)) yield;
-              return out;
-            }))
-          ).async(data, output, opts),
-        create: () => {
-          throw new Error('streaming is not supported');
-        },
-      });
-      return fn;
-    };
-    return {
-      encrypt: mk('encrypt', impl.encrypt),
-      decrypt: mk('decrypt', impl.decrypt),
-    } as Cipher;
-  }) as CipherFactory;
-  Object.assign(factory, {
-    blockSize: def.blockLen,
-    blockLen: def.blockLen,
-    nonceLength: def.nonceLength,
-    tagLength: def.tagLength,
-    varSizeNonce: def.varSizeNonce,
-    getPlatform: () => platform,
-    getDefinition: () => def,
-  });
-  if (def.withAAD) factory.withAAD = true;
-  brandSet.add(factory as object);
-  return Object.freeze(factory) as CipherFactory;
-};
-
-export const mkCipherAsync = <Mod extends CipherMod>(
-  def_: CipherDef<Mod>,
-  init_: (key: Uint8Array, ...args: unknown[]) => AsyncCipherImpl,
-  platform = 'webcrypto',
-  isSupported?: () => boolean | Promise<boolean>
-): CipherFactory => {
-  const def = def_ as CipherDef<Mod>;
-  const init = init_ as (key: Uint8Array, ...args: unknown[]) => AsyncCipherImpl;
-  const factory = ((key: Uint8Array, ...args: unknown[]) => {
-    abytes(key, undefined, 'key');
-    const aadStart = def.nonceLength !== undefined ? 1 : 0;
-    // Async wrappers share the sync no-AAD rule so WebCrypto ciphers cannot ignore AAD.
-    if (!def.withAAD) {
-      for (let i = aadStart; i < args.length; i++)
-        if (isBytes(args[i])) throw new Error('AAD not supported');
-    }
-    if (def.withAAD && args[aadStart] !== undefined)
-      abytes(args[aadStart] as Uint8Array, undefined, 'AAD');
-    if (def.validate) def.validate(key, ...args);
-    const impl = init(key, ...args);
-    const mk = (run: (data: Uint8Array) => Promise<Uint8Array>) => {
-      const fn = ((_: Uint8Array, _out?: Uint8Array) =>
-        cipherSyncError()) as unknown as Cipher['encrypt'] & {
-        async: (data: Uint8Array, out?: Uint8Array, opts?: AsyncRunOpts) => Promise<Uint8Array>;
-        create: () => never;
-      };
-      fn.async = async (data: Uint8Array, out?: Uint8Array, _opts?: AsyncRunOpts) => {
-        abytes(data, undefined, 'data');
-        const rawRun = run as (data: Uint8Array) => Promise<Uint8Array>;
-        const res = await rawRun(data as Uint8Array);
-        return copyCipherOutput(res, out);
-      };
-      fn.create = () => {
-        throw new Error('streaming is not supported');
-      };
-      return fn;
-    };
-    return { encrypt: mk(impl.encrypt), decrypt: mk(impl.decrypt) } as Cipher;
-  }) as CipherFactory;
-  Object.assign(factory, {
-    blockSize: def.blockLen,
-    blockLen: def.blockLen,
-    nonceLength: def.nonceLength,
-    tagLength: def.tagLength,
-    varSizeNonce: def.varSizeNonce,
-    getPlatform: () => platform,
-    getDefinition: () => def,
-  });
-  if (def.withAAD) factory.withAAD = true;
-  if (isSupported) (factory as any).isSupported = isSupported;
-  brandSet.add(factory as object);
-  return Object.freeze(factory) as CipherFactory;
-};
-
-export function mkCipherStub<Mod extends CipherMod>(
-  def_: CipherDef<Mod>
-): CipherFactory & CipherStub {
-  const def = def_ as CipherDef<Mod>;
-  let inner: CipherFactory | undefined;
-  const checkInner = () => {
-    if (inner === undefined) throw new Error('implementation not installed');
-  };
-  const stub = ((key: Uint8Array, ...args: unknown[]) => {
-    checkInner();
-    const impl = inner as CipherFactory;
-    return impl(key, ...args);
-  }) as CipherFactory & CipherStub;
-  Object.assign(stub, {
-    getPlatform: () => {
-      checkInner();
-      const impl = inner as CipherFactory;
-      return impl.getPlatform();
-    },
-    getDefinition: () => {
-      checkInner();
-      const impl = inner as CipherFactory;
-      return impl.getDefinition();
-    },
-    install: (impl: CipherFactory, opts = {} as InstallOpts) => {
-      const { onlyMissing } = opts as InstallOpts;
-      if (onlyMissing !== undefined) abool(onlyMissing);
-      if (onlyMissing && inner !== undefined) return;
-      if (!isBranded(impl)) throw new Error('install: non-branded implementation');
-      if (impl.getDefinition() !== def) throw new Error('wrong implementation definition');
-      inner = impl;
-    },
-    blockSize: def.blockLen,
-    blockLen: def.blockLen,
-    nonceLength: def.nonceLength,
-    tagLength: def.tagLength,
-    varSizeNonce: def.varSizeNonce,
-  });
-  if (def.withAAD) stub.withAAD = true;
-  return Object.freeze(stub) as CipherFactory & CipherStub;
-}

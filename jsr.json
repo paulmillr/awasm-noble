@@ -4,25 +4,17 @@
   "exports": {
     ".": "./src/index.ts",
     "./js.js": "./src/js.ts",
-    "./noble.js": "./src/noble.ts",
     "./wasm.js": "./src/wasm.ts",
     "./wasm_threads.js": "./src/wasm_threads.ts",
-    "./runtime.js": "./src/runtime.ts",
-    "./stub.js": "./src/stub.ts",
     "./kdf.js": "./src/kdf.ts",
     "./hmac.js": "./src/hmac.ts",
     "./hkdf.js": "./src/hkdf.ts",
     "./workers.js": "./src/workers.ts",
-    "./utils.js": "./src/utils.ts",
-    "./webcrypto.js": "./src/webcrypto.ts"
-  },
-  "imports": {
-    "@noble/ciphers": "jsr:@noble/ciphers@2.5.0",
-    "@noble/hashes": "jsr:@noble/hashes@2.5.0"
+    "./utils.js": "./src/utils.ts"
   },
   "publish": {
     "include": ["src", "jsr.json", "LICENSE", "README.md"],
-    "exclude": ["!src/targets"]
+    "exclude": ["!src/targets", "src/targets/runtime"]
   },
   "license": "MIT"
 }

@@ -50,11 +50,6 @@ Main issue, how the to import modules?
         fn(tmp, tmp.subarray(0, 24));
         continue;
       }
-      if (k === 'ghash' || k === 'polyval' || k === 'cmac' || k === 'poly1305') {
-        const key = k === 'poly1305' ? tmp : tmp.subarray(0, 16);
-        fn(tmp, { key });
-        continue;
-      }
       const def =
         typeof (fn as { getDefinition?: () => { nonceLength?: number } }).getDefinition ===
         'function'

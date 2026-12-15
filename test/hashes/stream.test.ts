@@ -1,11 +1,7 @@
 import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, rejects, strictEqual } from 'node:assert';
 import { Worker } from 'node:worker_threads';
-import { mkHashStub } from '../../src/hashes-abstract.ts';
-import { blake3 as def_blake3 } from '../../src/hashes.ts';
-import * as noble from '../../src/noble.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
-import * as webcrypto from '../../src/webcrypto.ts';
 import { concatBytes } from '../../src/utils.ts';
 import { PLATFORMS, startTests } from '../platforms.ts';
 
@@ -78,7 +74,7 @@ async function* asyncGenFromChunks(
   }
 }
 
-const platforms = { ...PLATFORMS, noble } as Record<string, any>;
+const platforms = PLATFORMS as Record<string, any>;
 
 for (const platformName in platforms) {
   const p = platforms[platformName];
@@ -294,37 +290,6 @@ for (const platformName in platforms) {
       // BLAKE1 salt
       const salt = bytes(16, 44);
       eql(await p.blake256.stream(readableFromChunks(parts), { salt }), p.blake256(msg, { salt }));
-
-      // MACs
-      const key32 = bytes(32, 51);
-      const key16 = bytes(16, 52);
-      if (platformName === 'noble') {
-        await rejects(
-          p.poly1305.stream(readableFromChunks(parts), key32),
-          /streaming is not supported/
-        );
-        await rejects(
-          p.cmac.stream(readableFromChunks(parts), key16),
-          /streaming is not supported/
-        );
-        await rejects(
-          p.ghash.stream(readableFromChunks(parts), key16),
-          /streaming is not supported/
-        );
-        await rejects(
-          p.polyval.stream(readableFromChunks(parts), key16),
-          /streaming is not supported/
-        );
-      } else {
-        eql(await p.poly1305.stream(readableFromChunks(parts), key32), p.poly1305(msg, key32));
-        eql(
-          await p.poly1305.stream(readableFromChunks(parts), { key: key32 }),
-          p.poly1305(msg, { key: key32 })
-        );
-        eql(await p.cmac.stream(readableFromChunks(parts), key16), p.cmac(msg, key16));
-        eql(await p.ghash.stream(readableFromChunks(parts), key16), p.ghash(msg, key16));
-        eql(await p.polyval.stream(readableFromChunks(parts), key16), p.polyval(msg, key16));
-      }
     });
 
     should('propagates stream errors, cleans up, and leaves output untouched', async () => {
@@ -543,24 +508,7 @@ for (const platformName in platforms) {
   });
 }
 
-describe('hash stream (webcrypto & stub)', () => {
-  should('webcrypto rejects stream() with streaming is not supported', async () => {
-    const rs = readableFromChunks([bytes(32, 1)]);
-    await rejects(webcrypto.sha256.stream(rs), /streaming is not supported/);
-    strictEqual(rs.locked, false);
-  });
-
-  should('stub forwards stream() to installed implementation', async () => {
-    const msg = bytes(333, 5);
-    const parts = [msg.subarray(0, 100), msg.subarray(100)];
-    const stub = mkHashStub(def_blake3);
-    await rejects(stub.stream(readableFromChunks(parts)), /implementation not installed/);
-    stub.install(wasm.blake3);
-    eql(await stub.stream(readableFromChunks(parts)), wasm.blake3(msg));
-    stub.install(noble.blake3);
-    eql(await stub.stream(readableFromChunks(parts)), noble.blake3(msg));
-  });
-
+describe('hash stream (wasm extras)', () => {
   should.serial('ignores inherited Object.prototype.signal', async () => {
     const msg = bytes(64, 13);
     const ac = new AbortController();

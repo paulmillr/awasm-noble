@@ -51,12 +51,6 @@ const HASH_DK = {
   shake128_32: MAX,
   shake256_64: MAX,
 } as const;
-const MACS = [
-  { name: 'poly1305', keyLen: 32 },
-  { name: 'ghash', keyLen: 16 },
-  { name: 'polyval', keyLen: 16 },
-  { name: 'cmac', keyLen: 32 },
-] as const;
 const CIPHERS = [
   { name: 'ctr', keyLen: 32, nonceLen: 16 },
   { name: 'cbc', keyLen: 32, nonceLen: 16 },
@@ -65,8 +59,6 @@ const CIPHERS = [
   { name: 'gcm', keyLen: 32, nonceLen: 12, aadLens: [5] },
   { name: 'gcmsiv', keyLen: 32, nonceLen: 12, aadLens: [5] },
   { name: 'aessiv', keyLen: 32, aadLens: [5, 9] },
-  { name: 'aeskw', keyLen: 32, valid: (size: number) => size >= 16 && size % 8 === 0 },
-  { name: 'aeskwp', keyLen: 32 },
   { name: 'salsa20', keyLen: 32, nonceLen: 8 },
   { name: 'xsalsa20', keyLen: 32, nonceLen: 24 },
   { name: 'chacha20', keyLen: 32, nonceLen: 12 },
@@ -233,48 +225,6 @@ for (const [platform, mod] of Object.entries(PLATFORMS) as [keyof typeof PLATFOR
             eq(
               `${name} ${platform} dkLen parallel.async=${dkLen}`,
               await ver.parallel.async(hashBatch, { ...ASYNC_OPTS, dkLen }),
-              expParallel
-            );
-          }
-        });
-      }
-    });
-
-    describe('macs', () => {
-      for (const { name, keyLen } of MACS) {
-        const ver = mod[name];
-        if (!ver) continue;
-        should(name, async () => {
-          const ref = NOBLE[name];
-          const key = bytes(keyLen, 201);
-          await WP.waitOnline();
-          for (const size of SIZES) {
-            const msg = bytes(size, 3);
-            const parts = split(msg);
-            const msgs = batch(size, 21);
-            const exp = ref(msg, key);
-            const expParallel = msgs.map((item) => ref(item, key));
-            eq(`${name} ${platform} sync size=${size}`, ver(msg, key), exp);
-            eq(`${name} ${platform} chunks size=${size}`, ver.chunks(parts, key), exp);
-            eq(
-              `${name} ${platform} create size=${size}`,
-              ver.create(key).update(parts[0]).update(parts[1]).update(parts[2]).digest(),
-              exp
-            );
-            eq(`${name} ${platform} parallel size=${size}`, ver.parallel(msgs, key), expParallel);
-            eq(
-              `${name} ${platform} async size=${size}`,
-              await ver.async(msg, key, ASYNC_OPTS),
-              exp
-            );
-            eq(
-              `${name} ${platform} chunks.async size=${size}`,
-              await ver.chunks.async(parts, key, ASYNC_OPTS),
-              exp
-            );
-            eq(
-              `${name} ${platform} parallel.async size=${size}`,
-              await ver.parallel.async(msgs, key, ASYNC_OPTS),
               expParallel
             );
           }

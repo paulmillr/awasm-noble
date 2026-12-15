@@ -15,9 +15,9 @@ import type {
   StructSpec,
   Val,
 } from '@awasm/compiler/module.js';
-import { array, Module, struct } from '@awasm/compiler/module.js';
-import type { TypeName } from '@awasm/compiler/types.js';
-import { bswap, CHUNKS, getLanes, MIN_PER_THREAD, readMSG } from './utils.ts';
+import { array, struct } from '@awasm/compiler/module.js';
+import type { Module } from '@awasm/compiler/module.js';
+import { bswap, CHUNKS, readMSG } from './utils.ts';
 
 // CMAC is a "mac-like" module, but implemented alongside AES primitives.
 // export { genCmac } from './ciphers.ts';
@@ -575,136 +575,6 @@ export const ghashParallelOps =
         { export: false }
       );
 
-const resetBatch = (
-  f: Pick<Scope, 'types' | 'doN'> & {
-    memory: {
-      state: { range(pos: Val<'u32'>, len: Val<'u32'>): { as8(): { zero(): void } } };
-      buffer: MemorySurface<BufSegs>['buffer'];
-    };
-  },
-  pos: Val<'u32'>,
-  len: Val<'u32'>,
-  written: Val<'u32'>,
-  blockLen: Val<'u32'>,
-  max: Val<'u32'>
-) => {
-  const { u32 } = f.types;
-  const perBlock = u32.div(blockLen, u32.const(4));
-  // Reset clears key material and tables; hash init writes the caller key before each new run.
-  f.memory.state.range(pos, len).as8().zero();
-  const buffer = f.memory.buffer.reshape(pos, max, perBlock);
-  f.doN(
-    [],
-    len,
-    (cnt: Val<'u32'>) => (buffer[u32.add(pos, cnt)].as8().range(0, written).fill(0), [])
-  );
-};
-const ghashBatchState = /* @__PURE__ */ struct({
-  // Generic hash-state slot; GHASH/POLYVAL use ghash.y as the live accumulator.
-  state: /* @__PURE__ */ array('u32', {}, 4),
-  ghash: /* @__PURE__ */ ghashState(),
-  table: /* @__PURE__ */ array('u32x4', {}, GHASH_QM8_ENTRIES),
-});
-const ghashMod = (name: string, mode: 'ghash' | 'polyval') =>
-  new Module(name)
-    .batchMem('state', ghashBatchState)
-    .mem('buffer', array('u32', {}, CHUNKS, 4))
-    .fn('_ghashOne', ['u32', 'u32', 'u32', 'u32'], 'void', (f, pos, b, max, pad) => {
-      const { u32 } = f.types;
-      const run = u32.sub(b, pad);
-      const buffer = f.memory.buffer.reshape(pos, max, 4)[pos].as('u32x4').reshape(max);
-      const st = f.memory.state[pos];
-      const table = st.table.reshape(GHASH_QM8_ENTRIES);
-      ghashBlocks2Tier(f, run, buffer, st.ghash.y, st.ghash.h, table, st.ghash.mode, mode, true);
-    })
-    .fn(
-      'reset',
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      'void',
-      (f, pos, len, written, blockLen, max) => {
-        const { u32 } = f.types;
-        const perBlock = u32.div(blockLen, u32.const(4));
-        const buffer = f.memory.buffer.reshape(pos, max, perBlock);
-        f.doN([], len, (cnt: Val<'u32'>) => {
-          const p = u32.add(pos, cnt);
-          const st = f.memory.state[p];
-          ghashResetTable(f, st.ghash.mode, st.table);
-          st.state.as8().zero();
-          st.ghash.as8().zero();
-          buffer[p].as8().range(0, written).fill(0);
-          return [];
-        });
-      }
-    )
-    .fn(
-      'padding',
-      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
-      'u32',
-      (f, batchPos, take, maxBlocks, left, blockLen) => {
-        const { u32 } = f.types;
-        const perBlock = u32.div(blockLen, u32.const(4));
-        const buffer = f.memory.buffer.reshape(batchPos, maxBlocks, perBlock)[batchPos].as8();
-        // Raw GHASH/POLYVAL zero-pad the final partial block.
-        f.ifElse(u32.ne(left, u32.const(0)), [], () =>
-          f.doN([], left, (i) => (buffer[u32.add(take, i)].set(u32.const(0)), []))
-        );
-        // Empty input reports a dummy pad block so the block processor absorbs nothing.
-        return u32.select(u32.eq(take, u32.const(0)), u32.const(1), u32.const(0));
-      }
-    )
-    .fn('macInit', ['u32'], 'void', (f, batchPos) => ghashInitBatch(f, batchPos))
-    .batchFn(
-      'processBlocks',
-      { lanes: 1, perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, _l, p, b, m, _bl, _il, _lf, pad, _bufOff) => {
-        f.functions._ghashOne.call(p, b, m, pad);
-      }
-    )
-    .batchFn(
-      'processOutBlocks',
-      { lanes: 1, perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32'],
-      (f, l, p, b, m) => ghashOutBlocks(f, l, p, b, m, mode)
-    );
-const ghashOutBlocks = (
-  f: Pick<Scope, 'types' | 'doN' | 'getTypeGeneric'> & {
-    memory: {
-      state: Pick<MemorySurface<GhashBatchSegs>['state'], symbol>;
-      buffer: MemorySurface<BufSegs>['buffer'];
-    };
-  },
-  lanes: number,
-  pos: Val<'u32'>,
-  b: Val<'u32'>,
-  max: Val<'u32'>,
-  mode: 'ghash' | 'polyval'
-) => {
-  const { u32 } = f.types;
-  f.doN([], u32.const(lanes), (i: Val<'u32'>) => {
-    const p = u32.add(pos, i);
-    const buffer = f.memory.buffer.reshape(p, max, 4)[p].as('u32x4').reshape(max);
-    const out = ghashOutVec(f, f.memory.state[p].ghash.y.get(), mode);
-    // Fixed-output wrapper exposes at most one block; loop keeps the generic output interface.
-    return (f.doN([], b, (chunkPos: Val<'u32'>) => (buffer[chunkPos].set(out), [])), []);
-  });
-};
-const ghashInitBatch = (
-  f: Pick<Scope, 'types' | 'ifElse'> & {
-    memory: { state: Pick<MemorySurface<GhashBatchSegs>['state'], symbol> };
-  },
-  pos: Val<'u32'>
-) => {
-  const { u32, u32x4 } = f.types;
-  const st = f.memory.state[pos];
-  // Clear any previously active table entries if re-initialized without reset, then reset accumulator.
-  ghashResetTable(f, st.ghash.mode, st.table);
-  st.ghash.y.set(u32x4.const(0));
-  st.state.set([u32.const(0), u32.const(0), u32.const(0), u32.const(0)]);
-};
-export const genGhash = (_type: TypeName, _opts: {}) => ghashMod('ghash', 'ghash');
-export const genPolyval = (_type: TypeName, { reverse: _reverse }: { reverse: true }) =>
-  ghashMod('polyval', 'polyval');
 type U64View = ArrayLike<{ get: () => Val<'u64'>; set: (v: Val<'u64'>) => void }> & {
   as: (type: 'u32') => ArrayLike<{ get: () => Val<'u32'>; set: (v: Val<'u32'>) => void }>;
 };
@@ -1441,79 +1311,7 @@ export const polyStateSpec = () =>
     hasPow: 'u32',
   });
 const polyState = /* @__PURE__ */ polyStateSpec();
-const polyBatchState = /* @__PURE__ */ struct({
-  // Generic batch scratch/reset slot; Poly1305 arithmetic state lives in the poly field.
-  state: /* @__PURE__ */ array('u32', {}, 10),
-  poly: polyState,
-});
-// Raw Poly1305 module; AEAD callers build RFC 8439 §2.8.1 zero-padded MAC input separately.
-export const genPoly1305 = (type: TypeName, _opts: {}) =>
-  new Module('poly1305')
-    .batchMem('state', polyBatchState)
-    .mem('buffer', array('u32', {}, CHUNKS, 4))
-    .fn('macInit', ['u32'], 'void', (f, batchPos) => polyInit(f, f.memory.state[batchPos].poly))
-    .fn('macPadAt', ['u32', 'u32', 'u32'], 'void', polyPadAt)
-    .fn(
-      'macBlocksAt',
-      ['u32', 'u32', 'u32', 'u32', 'u32'],
-      'void',
-      (f, batch, base, blocks, isLast, left) => {
-        const { u32 } = f.types;
-        const buffer = f.memory.buffer.reshape(CHUNKS, 4);
-        const readBlock = (chunkPos: Val<'u32'>) =>
-          readMSG(f, buffer[u32.add(u32.shr(base, 4), chunkPos)], true);
-        polyBlocksDual(f, f.memory.state[batch].poly, blocks, isLast, left, readBlock);
-      }
-    )
-    .fn('macFinish', ['u32'], 'void', (f, batchPos) => {
-      // Batch mode: finish only the active batch slot to avoid re-finalizing others.
-      polyFinish(f, f.memory.state[batchPos].poly, getSpec(!!f.flags.native64bit));
-    })
-    .fn(
-      'padding',
-      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
-      'u32',
-      (f, batchPos, take, maxBlocks, left, blockLen) => {
-        const { u32 } = f.types;
-        const base = u32.mul(batchPos, u32.mul(maxBlocks, blockLen));
-        f.functions.macPadAt.call(base, take, left);
-        return u32.select(u32.eq(take, u32.const(0)), u32.const(1), u32.const(0));
-      }
-    )
-    .batchFn(
-      'processBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32', 'u32', 'u32', 'u32'],
-      (f, l, p, b, max, len, last, left, pad, _bufOff) => {
-        const { u32 } = f.types;
-        const run = u32.sub(b, pad);
-        f.doN([], u32.const(l), (i) => {
-          const pos = u32.add(p, i);
-          const base = u32.mul(pos, u32.mul(max, len));
-          return (f.functions.macBlocksAt.call(pos, base, run, last, left), []);
-        });
-      }
-    )
-    .fn('reset', ['u32', 'u32', 'u32', 'u32', 'u32'], 'void', resetBatch)
-    .batchFn(
-      'processOutBlocks',
-      { lanes: getLanes(type), perThread: MIN_PER_THREAD },
-      ['u32', 'u32', 'u32'],
-      (f, l, p, b, max) => {
-        const { u32 } = f.types;
-        f.doN([], u32.const(l), (i) => {
-          const pos = u32.add(p, i);
-          const buffer = f.memory.buffer.reshape(pos, max, 4)[pos];
-          f.functions.macFinish.call(pos);
-          const tag = f.memory.state[pos].poly.tag;
-          const tagOut = [tag[0].get(), tag[1].get(), tag[2].get(), tag[3].get()];
-          f.doN([], b, (chunkPos) => (buffer[chunkPos].set(tagOut), []));
-          return [];
-        });
-      }
-    );
 type BufSegs = { buffer: ArraySpec<ScalarSpec<'u32', unknown>, readonly [number, 4]> };
 type StateSeg<S> = { state: S } & BufSegs;
-type GhashBatchSegs = StateSeg<ArraySpec<typeof ghashBatchState, readonly [number]>>;
 type PolySegs = StateSeg<StructSpec<{ poly: typeof polyState }>>;
 type PolyMem = MemorySurface<{ poly: typeof polyState }>['poly'];

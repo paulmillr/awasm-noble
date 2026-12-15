@@ -151,12 +151,6 @@ export const xsalsa20: CipherDef<TYPES.SALSA20> = /* @__PURE__ */ (() =>
     nonceLength: 24,
   }))();
 
-export const chacha20orig: CipherDef<TYPES.CHACHA20> = /* @__PURE__ */ (() =>
-  Object.freeze({
-    .../* @__PURE__ */ arxBase({ allowShortKeys: true, counterLength: 8, counterRight: false }),
-    nonceLength: 8,
-  }))();
-
 export const chacha20: CipherDef<TYPES.CHACHA20> = /* @__PURE__ */ (() =>
   Object.freeze({
     .../* @__PURE__ */ arxBase({ allowShortKeys: false, counterLength: 4, counterRight: false }),
@@ -172,18 +166,6 @@ export const xchacha20: CipherDef<TYPES.CHACHA20> = /* @__PURE__ */ (() =>
       extendNonce: true,
     }),
     nonceLength: 24,
-  }))();
-
-export const chacha8: CipherDef<TYPES.CHACHA8> = /* @__PURE__ */ (() =>
-  Object.freeze({
-    .../* @__PURE__ */ arxBase({ allowShortKeys: false, counterLength: 4, counterRight: false }),
-    nonceLength: 12,
-  }))();
-
-export const chacha12: CipherDef<TYPES.CHACHA12> = /* @__PURE__ */ (() =>
-  Object.freeze({
-    .../* @__PURE__ */ arxBase({ allowShortKeys: false, counterLength: 4, counterRight: false }),
-    nonceLength: 12,
   }))();
 
 const arxAeadBase = (cfg: ArxInit, tagLeft = false, withAAD = true): CipherDef<any> => ({
@@ -528,83 +510,11 @@ export const aessiv: CipherDef<TYPES.AES_SIV> = {
   getTag: (mod) => mod.segments['state.tag'].subarray(0, 16),
 };
 
-const AESKW_PLAIN = 'invalid plaintext length';
-const AESKW_CIPHER = 'invalid ciphertext length';
-const AESKW_SHORT = '8-byte keys not allowed in AESKW, use AESKWP instead';
-const AESKW_PLAIN_4G = 'plaintext should be less than 4gb';
-const AESKW_CIPHER_4G = 'ciphertext should be less than 4gb';
-const aeskwInit = (mod: any, dir: 'encrypt' | 'decrypt', key: Uint8Array) => {
-  mod.segments['state.key'].set(key);
-  if (dir === 'encrypt') mod.encryptInit(key.length);
-  else mod.decryptInit(key.length);
-};
-// RFC 3394 §2 leaves AES-KW input length unbounded; these wrappers still cap inputs below 2^32 bytes because callers and outputs are Uint8Array-sized.
-const kwPlainLimit = (len: number) => {
-  if (len >= 2 ** 32) throw new Error(AESKW_PLAIN_4G);
-  if (len === 8) throw new Error(AESKW_SHORT);
-  if (!len || len % 8 !== 0) throw new Error(AESKW_PLAIN);
-};
-// RFC 3394 unwrap consumes (n+1) 64-bit blocks with n>=2, so AES-KW ciphertext is at least 24 bytes; this wrapper also keeps the local Uint8Array-sized cap below 2^32+8 bytes.
-const kwCipherLimit = (len: number) => {
-  if (len - 8 >= 2 ** 32) throw new Error(AESKW_CIPHER_4G);
-  if (len % 8 !== 0 || len < 24) throw new Error(AESKW_CIPHER);
-};
-// RFC 5649 allows 1..2^32 octets before padding; this Uint8Array API can only realize lengths below 2^32.
-const kwpPlainLimit = (len: number) => {
-  if (len >= 2 ** 32) throw new Error(AESKW_PLAIN_4G);
-  if (!len) throw new Error(AESKW_PLAIN);
-};
-// RFC 5649 unwrap works on two or more 64-bit blocks; this helper preflights only the min/max bound, and the shared paddingLeft branch rejects non-8-byte ciphertext lengths before module work.
-const kwpCipherLimit = (len: number) => {
-  if (len - 8 >= 2 ** 32) throw new Error(AESKW_CIPHER_4G);
-  if (len < 16) throw new Error(AESKW_CIPHER);
-};
-
-export const aeskw: CipherDef<TYPES.AES_KW> = {
-  blockLen: 8,
-  // RFC 3394 wraps a leading 64-bit A/C0 register plus six outer passes over A || R[1..n].
-  paddingLeft: 8,
-  noStream: true,
-  noOutput: true,
-  padError: 'integrity check failed',
-  multiPass: 6,
-  multiPassResult: true,
-  validate: (key) => {
-    aesKey(key);
-  },
-  lengthLimitEnc: kwPlainLimit,
-  lengthLimitDec: kwCipherLimit,
-  init: (mod, dir, key) => {
-    aeskwInit(mod, dir, key);
-  },
-};
-
-export const aeskwp: CipherDef<TYPES.AES_KWP> = {
-  blockLen: 8,
-  // RFC 5649 wraps a leading 64-bit AIV register, pads only to the next 64-bit boundary, and uses the RFC 3394 six-pass path once more than one plaintext block is present.
-  paddingLeft: 8,
-  padding: true,
-  padFull: false,
-  noStream: true,
-  noOutput: true,
-  padError: 'integrity check failed',
-  multiPass: 6,
-  multiPassResult: true,
-  validate: (key) => {
-    aesKey(key);
-  },
-  lengthLimitEnc: kwpPlainLimit,
-  lengthLimitDec: kwpCipherLimit,
-  init: (mod, dir, key) => {
-    aeskwInit(mod, dir, key);
-  },
-};
-
 // NOTE: safe for tree-shaking since used only in building process
 // prettier-ignore
 const defs = {
-  ctr, cbc, ofb, cfb, ecb, gcm, gcmsiv, aessiv, aeskw, aeskwp, // AES
-  salsa20, xsalsa20, chacha8, chacha12, chacha20, chacha20orig, xchacha20, // ARX
+  ctr, cbc, ofb, cfb, ecb, gcm, gcmsiv, aessiv, // AES
+  salsa20, xsalsa20, chacha20, xchacha20, // ARX
   chacha20poly1305, xchacha20poly1305, xsalsa20poly1305 // ARX AED
 } as const satisfies Record<string, CipherDef<any>>;
 
@@ -612,10 +522,7 @@ const defs = {
 const MOD_OF = {
   salsa20: 'salsa20',
   xsalsa20: 'salsa20',
-  chacha8: 'chacha8',
-  chacha12: 'chacha12',
   chacha20: 'chacha20',
-  chacha20orig: 'chacha20',
   xchacha20: 'chacha20',
   chacha20poly1305: 'chacha_poly1305',
   xchacha20poly1305: 'chacha_poly1305',
@@ -627,8 +534,6 @@ const MOD_OF = {
   gcm: 'aes_gcm',
   gcmsiv: 'aes_gcmsiv',
   aessiv: 'aes_siv',
-  aeskw: 'aes_kw',
-  aeskwp: 'aes_kwp',
   ofb: 'aes_ofb',
 } as const satisfies { [K in keyof typeof defs & string]: Modules };
 // Verifies that definition actually can be used with module

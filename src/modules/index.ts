@@ -13,13 +13,10 @@ import {
   genAesEcb,
   genAesGcm,
   genAesGcmSiv,
-  genAesKw,
-  genAesKwp,
   genAesOfb,
   genAesSiv,
   genChacha,
   genChachaAead,
-  genCmac,
   genSalsa,
   genSalsaAead,
 } from './ciphers.ts';
@@ -34,7 +31,6 @@ import {
   genSha2,
 } from './hashes.ts';
 import { genArgon2, genScrypt } from './kdf.ts';
-import { genGhash, genPoly1305, genPolyval } from './mac.ts';
 
 // Keep the generator registry obviously pure.
 // That lets runtime tree-shaking drop unrelated module builders.
@@ -61,12 +57,6 @@ export const GENERATORS = /* @__PURE__ */ Object.freeze({
   genAesGcm,
   genAesGcmSiv,
   genAesSiv,
-  genAesKw,
-  genAesKwp,
-  genCmac,
-  genGhash,
-  genPolyval,
-  genPoly1305,
 } as const);
 export {
   genAesCbc,
@@ -75,8 +65,6 @@ export {
   genAesEcb,
   genAesGcm,
   genAesGcmSiv,
-  genAesKw,
-  genAesKwp,
   genAesOfb,
   genAesSiv,
   genArgon2,
@@ -85,12 +73,8 @@ export {
   genBlake3,
   genChacha,
   genChachaAead,
-  genCmac,
-  genGhash,
   genKeccak,
   genMd5,
-  genPoly1305,
-  genPolyval,
   genRipemd,
   genSalsa,
   genSalsaAead,
@@ -227,18 +211,6 @@ export const chacha20 = {
   opts: { rounds: 20 },
   compilerOpts: {},
 } satisfies ModuleSpec<'genChacha'>;
-export const chacha12 = {
-  fn: 'genChacha',
-  type: 'u32',
-  opts: { rounds: 12 },
-  compilerOpts: {},
-} satisfies ModuleSpec<'genChacha'>;
-export const chacha8 = {
-  fn: 'genChacha',
-  type: 'u32',
-  opts: { rounds: 8 },
-  compilerOpts: {},
-} satisfies ModuleSpec<'genChacha'>;
 export const salsa_poly1305 = {
   fn: 'genSalsaAead',
   type: 'u32',
@@ -299,42 +271,6 @@ export const aes_siv = {
   opts: {},
   compilerOpts: {},
 } satisfies ModuleSpec<'genAesSiv'>;
-export const aes_kw = {
-  fn: 'genAesKw',
-  type: 'u32',
-  opts: {},
-  compilerOpts: {},
-} satisfies ModuleSpec<'genAesKw'>;
-export const aes_kwp = {
-  fn: 'genAesKwp',
-  type: 'u32',
-  opts: {},
-  compilerOpts: {},
-} satisfies ModuleSpec<'genAesKwp'>;
-export const cmac = {
-  fn: 'genCmac',
-  type: 'u32',
-  opts: {},
-  compilerOpts: {},
-} satisfies ModuleSpec<'genCmac'>;
-export const ghash = {
-  fn: 'genGhash',
-  type: 'u32',
-  opts: {},
-  compilerOpts: {},
-} satisfies ModuleSpec<'genGhash'>;
-export const poly1305 = {
-  fn: 'genPoly1305',
-  type: 'u32',
-  opts: {},
-  compilerOpts: {},
-} satisfies ModuleSpec<'genPoly1305'>;
-export const polyval = {
-  fn: 'genPolyval',
-  type: 'u32',
-  opts: { reverse: true },
-  compilerOpts: {},
-} satisfies ModuleSpec<'genPolyval'>;
 export const MODULES = /* @__PURE__ */ Object.freeze({
   keccak24,
   sha256,
@@ -351,8 +287,6 @@ export const MODULES = /* @__PURE__ */ Object.freeze({
   argon2,
   salsa20,
   chacha20,
-  chacha12,
-  chacha8,
   salsa_poly1305,
   chacha_poly1305,
   aes_ecb,
@@ -363,12 +297,6 @@ export const MODULES = /* @__PURE__ */ Object.freeze({
   aes_gcm,
   aes_gcmsiv,
   aes_siv,
-  aes_kw,
-  aes_kwp,
-  cmac,
-  ghash,
-  poly1305,
-  polyval,
 } satisfies Record<string, AnyModuleSpec>);
 
 export type Modules = keyof typeof MODULES;

@@ -1,11 +1,9 @@
 import compare from '@paulmillr/jsbt/benchmark-compare.js';
 
 import { deepStrictEqual } from 'node:assert';
-import * as stubs from '../../src/targets/stub/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import { WP } from '../../src/workers.ts';
-for (const k in wasm) if (stubs[k]?.install) stubs[k].install(wasm[k]); // check that it doesn't kill performance
 
 const SIZES = [];
 for (const [name, sz] of [

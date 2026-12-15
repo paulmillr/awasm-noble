@@ -17,7 +17,6 @@ const parts = {
   key32: tmp.subarray(0, 32),
   nonce: tmp.subarray(160),
 };
-const MACS = new Set(['poly1305', 'cmac', 'ghash', 'polyval']);
 
 describe('runtime fast', () => {
   should('hashes', () => {
@@ -38,27 +37,6 @@ describe('runtime fast', () => {
         deepStrictEqual(
           rt(parts.pwd, parts.salt, { m: 32, t: 1, p: 1, dkLen: 16 }),
           wm(parts.pwd, parts.salt, { m: 32, t: 1, p: 1, dkLen: 16 })
-        );
-        continue;
-      }
-      if (MACS.has(name)) {
-        const key = name === 'ghash' || name === 'polyval' ? parts.key16 : parts.key32;
-        deepStrictEqual(rt(parts.msg, key), wm(parts.msg, key));
-        deepStrictEqual(
-          rt.chunks([parts.msg.subarray(0, parts.split), parts.msg.subarray(parts.split)], key),
-          wm.chunks([parts.msg.subarray(0, parts.split), parts.msg.subarray(parts.split)], key)
-        );
-        deepStrictEqual(
-          rt
-            .create(key)
-            .update(parts.msg.subarray(0, parts.split))
-            .update(parts.msg.subarray(parts.split))
-            .digest(),
-          wm
-            .create(key)
-            .update(parts.msg.subarray(0, parts.split))
-            .update(parts.msg.subarray(parts.split))
-            .digest()
         );
         continue;
       }
@@ -96,11 +74,7 @@ describe('runtime fast', () => {
       const nonce =
         def.nonceLength === undefined ? undefined : parts.nonce.subarray(0, def.nonceLength);
       const msg =
-        name === 'aeskw' || name === 'aeskwp'
-          ? parts.msg.subarray(0, 16)
-          : name === 'ecb' || name === 'cbc'
-            ? parts.msg.subarray(0, 32)
-            : parts.msg.subarray(0, 48);
+        name === 'ecb' || name === 'cbc' ? parts.msg.subarray(0, 32) : parts.msg.subarray(0, 48);
       const rtCtx = nonce === undefined ? rt(parts.key32) : rt(parts.key32, nonce);
       const wmCtx = nonce === undefined ? wm(parts.key32) : wm(parts.key32, nonce);
       const rtEnc = rtCtx.encrypt(msg);

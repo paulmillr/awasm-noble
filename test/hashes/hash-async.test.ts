@@ -1,9 +1,7 @@
 import { describe, should } from '@paulmillr/jsbt/test.js';
 import { deepStrictEqual as eql, rejects, strictEqual, throws } from 'node:assert';
 import { PLATFORMS } from '../platforms.ts';
-import * as webcrypto from '../../src/webcrypto.ts';
-import * as wasm from '../../src/targets/wasm/index.ts';
-import { mkHash, type HashState } from '../../src/hashes-abstract.ts';
+import { mkHash } from '../../src/hashes-abstract.ts';
 import { pbkdf2 } from '../../src/kdf.ts';
 import { concatBytes } from '../../src/utils.ts';
 
@@ -301,28 +299,6 @@ for (const name in PLATFORMS) {
     });
   });
 }
-
-describe('hash async (webcrypto)', () => {
-  should('sha256 fixed-digest async wrappers honor shorter dkLen', async () => {
-    eql(await webcrypto.sha256.async(msg, { dkLen: 3 }), wasm.sha256(msg).subarray(0, 3));
-    eql(
-      await webcrypto.sha256.chunks.async(parts, { dkLen: 3 }),
-      wasm.sha256.chunks(parts).subarray(0, 3)
-    );
-    eql(
-      await webcrypto.sha256.parallel.async(batch, { dkLen: 3 }),
-      wasm.sha256.parallel(batch).map((i) => i.subarray(0, 3))
-    );
-  });
-
-  should('parallel rejects prefixState', async () => {
-    await rejects(() =>
-      webcrypto.sha256.parallel.async(smallBatch, {
-        prefixState: new Uint8Array(1) as unknown as HashState,
-      })
-    );
-  });
-});
 
 describe('hash parallel local', () => {
   const setup = (slots: number, capacity: number, outputLen: number) => {

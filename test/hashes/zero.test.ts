@@ -5,7 +5,6 @@ import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 
-const MACS = new Set(['poly1305', 'cmac', 'ghash', 'polyval']);
 const SKIP = (k: string) => k === 'rc' || k === 'constants' || k.startsWith('_worker');
 const tmp = new Uint8Array(256);
 for (let i = 0; i < tmp.length; i++) tmp[i] = (i * 13 + 7) & 0xff;
@@ -30,20 +29,8 @@ const ranges = (mem: Uint8Array, segments: Record<string, Uint8Array | Uint32Arr
   return out;
 };
 
-const runHash = (name: string, fn: any, check: () => void) => {
+const runHash = (fn: any, check: () => void) => {
   const msg = tmp.subarray(0, 96);
-  if (MACS.has(name)) {
-    const key = name === 'cmac' || name === 'poly1305' ? tmp.subarray(0, 32) : tmp.subarray(0, 16);
-    fn(msg, key);
-    check();
-    fn.chunks([msg.subarray(0, 37), msg.subarray(37)], key);
-    check();
-    fn.create(key).update(msg.subarray(0, 41)).update(msg.subarray(41)).digest();
-    check();
-    fn.parallel([msg, msg, msg, msg, msg], key);
-    check();
-    return;
-  }
   fn(msg);
   check();
   fn.chunks([msg.subarray(0, 37), msg.subarray(37)]);
@@ -84,7 +71,7 @@ for (const mode of ['hashes', 'XOF', 'initialization', 'initialization errors'])
           check();
           eql(stream.update(tmp).digest(), expected);
           check();
-        } else if (mode === 'hashes') runHash(name, fn, check);
+        } else if (mode === 'hashes') runHash(fn, check);
         else if (mode === 'XOF') {
           const sizes = [0, 1, fn.blockLen - 1, fn.blockLen + 1];
           const expected = fn(tmp, { dkLen: sizes.reduce((a, b) => a + b, 0) });

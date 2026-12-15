@@ -8,7 +8,6 @@ import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
 import { concatBytes } from '../../src/utils.ts';
-import * as web from '../../src/webcrypto.ts';
 import { WP } from '../../src/workers.ts';
 import { NOBLE } from '../../test/noble-all.ts';
 import { buf, crossValidate } from './utils-ciphers.ts';
@@ -217,22 +216,6 @@ export const CIPHERS = {
         },
       },
     },
-    chacha12: {
-      padding: {
-        256: {
-          options: { key: buf(32), nonce: buf(12) },
-          ...addNoble('chacha12', (fn, opts) => fn(opts.key, opts.nonce)),
-        },
-      },
-    },
-    chacha8: {
-      padding: {
-        256: {
-          options: { key: buf(32), nonce: buf(12) },
-          ...addNoble('chacha8', (fn, opts) => fn(opts.key, opts.nonce)),
-        },
-      },
-    },
     xsalsa: {
       padding: {
         256: {
@@ -327,39 +310,6 @@ export const CIPHERS = {
   },
 };
 
-const addWebCiphers = async () => {
-  if (await web.ctr.isSupported()) {
-    CIPHERS.Basic['aes-ctr'].padding[128].webcrypto = {
-      encrypt: (buf, opts) => web.ctr(opts.key, opts.iv).encrypt.async(buf),
-      decrypt: (buf, opts) => web.ctr(opts.key, opts.iv).decrypt.async(buf),
-    };
-    CIPHERS.Basic['aes-ctr'].padding[256].webcrypto = {
-      encrypt: (buf, opts) => web.ctr(opts.key, opts.iv).encrypt.async(buf),
-      decrypt: (buf, opts) => web.ctr(opts.key, opts.iv).decrypt.async(buf),
-    };
-  }
-  if (await web.cbc.isSupported()) {
-    CIPHERS.Basic['aes-cbc'].padding[128].webcrypto = {
-      encrypt: (buf, opts) => web.cbc(opts.key, opts.iv).encrypt.async(buf),
-      decrypt: (buf, opts) => web.cbc(opts.key, opts.iv).decrypt.async(buf),
-    };
-    CIPHERS.Basic['aes-cbc'].padding[256].webcrypto = {
-      encrypt: (buf, opts) => web.cbc(opts.key, opts.iv).encrypt.async(buf),
-      decrypt: (buf, opts) => web.cbc(opts.key, opts.iv).decrypt.async(buf),
-    };
-  }
-  if (await web.gcm.isSupported()) {
-    CIPHERS.AEAD['AES-GCM'].padding[128].webcrypto = {
-      encrypt: (buf, opts) => web.gcm(opts.key, opts.iv).encrypt.async(buf),
-      decrypt: (buf, opts) => web.gcm(opts.key, opts.iv).decrypt.async(buf),
-    };
-    CIPHERS.AEAD['AES-GCM'].padding[256].webcrypto = {
-      encrypt: (buf, opts) => web.gcm(opts.key, opts.iv).encrypt.async(buf),
-      decrypt: (buf, opts) => web.gcm(opts.key, opts.iv).decrypt.async(buf),
-    };
-  }
-};
-
 const splitLibs = (libs: Record<string, any>) => {
   const out: any = { options: libs.options, wasm: {}, js: {} };
   for (const [name, fn] of Object.entries(libs)) {
@@ -367,7 +317,6 @@ const splitLibs = (libs: Record<string, any>) => {
     if (name === 'wasm') out.wasm.default = fn;
     else if (name === 'wasm_threads') out.wasm.threads = fn;
     else if (name === 'node') out.wasm.node = fn;
-    else if (name === 'webcrypto') out.wasm.webcrypto = fn;
     else if (name === 'js') out.js.default = fn;
     else if (name === 'oldNoble') out.js.oldNoble = fn;
     else if (name === 'chainsafe') out.js.chainsafe = fn;
@@ -415,7 +364,6 @@ const BUFFERS = {
 export async function main() {
   const ctx = chainsafe_init_wasm();
   chainsafe_chacha_poly = new ChsfChachaPoly(ctx);
-  await addWebCiphers();
   const CIPHERS_SPLIT = splitCipherMatrix(CIPHERS);
   await WP.waitOnline();
   const crossFilter = process.env.CROSS_FILTER;

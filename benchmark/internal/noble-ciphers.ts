@@ -44,8 +44,6 @@ async function main() {
       xsalsa20,
       chacha20,
       xchacha20,
-      chacha8,
-      chacha12,
       ecb,
       cbc,
       ctr,
@@ -68,8 +66,6 @@ async function main() {
       await mark('xsalsa20', () => xsalsa20(key, nonce24).encrypt(buf), opts);
       await mark('chacha20', () => chacha20(key, nonce).encrypt(buf), opts);
       await mark('xchacha20', () => xchacha20(key, nonce24).encrypt(buf), opts);
-      await mark('chacha8', () => chacha8(key, nonce).encrypt(buf), opts);
-      await mark('chacha12', () => chacha12(key, nonce).encrypt(buf), opts);
       await mark('aes-ecb-256', () => ecb(key).encrypt(buf), opts);
       await mark('aes-cbc-256', () => cbc(key, nonce16).encrypt(buf), opts);
       await mark('aes-ctr-256', () => ctr(key, nonce16).encrypt(buf), opts);

@@ -3,12 +3,9 @@ import { getCipherPlatforms, startTests } from '../platforms.ts';
 const { test: aes } = await import('./noble-ciphers/test/aes.test.ts');
 const { test: arx } = await import('./noble-ciphers/test/arx.test.ts');
 const { test: basic } = await import('./noble-ciphers/test/basic.test.ts');
-const { test: cmac } = await import('./noble-ciphers/test/cmac.test.ts');
 const { test: crosstest } = await import('./noble-ciphers/test/crosstest.test.ts');
-const { test: polyval } = await import('./noble-ciphers/test/polyval.test.ts');
 const { test: siv } = await import('./noble-ciphers/test/siv.test.ts');
 const { test: utils } = await import('./noble-ciphers/test/utils.test.ts');
-const { test: webcrypto } = await import('./noble-ciphers/test/webcrypto.test.ts');
 const SKIP = new Set([
   // awasm uses fixed module scratch; local validation and zeroization tests cover this.
   'rejects invalid keys before allocation and wipes plaintext copies',
@@ -28,39 +25,47 @@ const SKIP = new Set([
   'CBC and ECB validate padding options at construction',
   'CBC and ECB options: own properties only, Object.prototype pollution ignored',
   'invalid encrypt input consumes the attempt',
-  // awasm uses a fixed GHASH/POLYVAL window, not noble's expectedLength hint.
-  'expectedLength rejects non-length values',
-  // Noble-private fields; the shared public CMAC streaming/output tests still run.
-  'keep only one pending block across updates',
-  'generate correct subkeys',
   // awasm permits unaligned and forward-overlapping AES output; tested locally.
   ...['cbc', 'ctr', 'ecb'].flatMap((name) =>
     [128, 192, 256].map((bits) => `${name}_${bits} (re-use)`)
   ),
-  // awasm rejects asynchronously; webcrypto.ts checks reuse and tampering locally.
-  'enforces encrypt-once and rejects tampered GCM ciphertext',
-  // This mock uses invalid AES key/nonce lengths; local coverage uses valid inputs.
-  'snapshots key and crypt params, but not payload, before awaiting key import',
+  // Dropped algorithms/features in awasm-noble (tested in @noble/ciphers only):
+  'chacha8 basic round-trip',
+  'short key',
+  'small nonce',
+  'output length',
+  'raw stream ciphers reject oversized output buffers',
+  'chacha20orig: libsodium raw stream carries into the high 32 bits',
+  'counter=k continues the stream at block k',
+  'poly1305_small reference matches vectors',
+  'multiple updates',
+  'matches poly1305_small across 128B 2-way, > 4 KB unaligned, splits, and extremal 0xff inputs',
 ]);
-const WEB_SKIP = new Set([
-  // awasm validates AES key lengths at construction and supports async output buffers.
-  'backend key rejection consumes the encryption attempt',
-  'reject AAD for no-AAD ciphers',
-  'rejects invalid data and caller-supplied output before starting WebCrypto',
-]);
+const SKIP_DESCRIBES = (name: string) =>
+  name === 'AESKW' || name.startsWith('aeskw') || name.includes('_wrap');
+const suiteStack: string[] = [];
+const curSuite = () => suiteStack[suiteStack.length - 1] || '';
 const BT = {
-  describe,
+  describe: (name: string, fn: () => void) => {
+    if (SKIP_DESCRIBES(name)) return;
+    suiteStack.push(name);
+    try {
+      describe(name, fn);
+    } finally {
+      suiteStack.pop();
+    }
+  },
   it: Object.assign((name: string, fn: () => unknown) => {
-    if (SKIP.has(name) || name.endsWith('owns the nonce (no reuse after caller mutation)'))
+    const suite = curSuite();
+    if (
+      SKIP.has(name) ||
+      name.endsWith(': web') ||
+      name.startsWith('aeskw') ||
+      (name === 'basic' && (suite.startsWith('chacha (') || suite.startsWith('poly1305 ('))) ||
+      name.endsWith('owns the nonce (no reuse after caller mutation)')
+    )
       return it.skip(name, fn);
     return it(name, fn);
-  }, it),
-};
-const WEB_BT = {
-  describe,
-  it: Object.assign((name: string, fn: () => unknown) => {
-    if (WEB_SKIP.has(name)) return it.skip(name, fn);
-    return BT.it(name, fn);
   }, it),
 };
 const PLATFORMS = getCipherPlatforms();
@@ -68,20 +73,14 @@ for (const k in PLATFORMS) {
   aes(k, PLATFORMS[k], BT);
   arx(k, PLATFORMS[k], BT);
   basic(k, PLATFORMS[k], BT);
-  cmac(k, PLATFORMS[k], BT);
   crosstest(k, PLATFORMS[k], BT);
-  polyval(k, PLATFORMS[k], BT);
   siv(k, PLATFORMS[k], BT);
-  webcrypto(k, PLATFORMS[k], WEB_BT);
 }
 utils(BT);
-await import('./aeskw.test.ts');
 await import('./async.test.ts');
 await import('./chunks.test.ts');
 await import('./ofb.test.ts');
 await import('./threads-poison.test.ts');
-await import('./mac.test.ts');
-await import('./webcrypto.ts');
 await import('./zero.test.ts');
 
 startTests(import.meta.url);

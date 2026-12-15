@@ -8,7 +8,7 @@ import { EMPTY_HASH_OPTS, type HashDef } from './hashes-abstract.ts';
 import { mkArgon2d, mkArgon2i, mkArgon2id, mkScrypt } from './kdf.ts';
 import type { Modules } from './modules/index.ts';
 import type * as TYPES from './targets/types.ts';
-import { abytes, anumber, isBytes, oidNist, u32, u8 } from './utils.ts';
+import { abytes, anumber, oidNist, u32, u8 } from './utils.ts';
 
 // Lazy-init Keccak round constants once per module instance (avoid JS->WASM crossing per hash).
 const keccakInited = /* @__PURE__ */ new WeakSet<object>();
@@ -497,77 +497,6 @@ export const blake3: HashDef<TYPES.BLAKE3, Blake3Opts> = /* @__PURE__ */ Object.
   },
 });
 
-// MAC
-// Old API was key as second argument, so we just support that
-type MACOpts = { key: Uint8Array } | Uint8Array;
-// Normalize both legacy mac(msg, key) and newer mac(msg, { key }) call shapes without cloning.
-const getMacKey = (opts: MACOpts): Uint8Array => (isBytes(opts) ? opts : opts.key) as Uint8Array;
-
-// RFC 8439 §2.5: Poly1305 consumes a fresh 32-byte one-time key per message.
-// It emits a 16-byte tag over 16-byte blocks.
-export const poly1305: HashDef<TYPES.POLY1305, MACOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 16,
-  outputLen: 16,
-  init(_batchPos, _maxBlocks, mod, _hash, opts) {
-    const key = getMacKey(opts);
-    if (key === undefined)
-      throw new Error('"key" expected Uint8Array of length 32, got type=undefined');
-    abytes(key, 32, 'key');
-    mod.segments['state.poly.key_chunks'][_batchPos].set(key);
-    mod.macInit(_batchPos);
-  },
-});
-
-// RFC 4493 §2.4 / FIPS 197-upd1 §3.1:
-// AES-CMAC uses AES's 16-byte block size and fixed 16-byte tag, while this
-// wrapper accepts AES-128/192/256 keys.
-export const cmac: HashDef<TYPES.CMAC, MACOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 16,
-  outputLen: 16,
-  init(_batchPos, _maxBlocks, mod, _hash, opts) {
-    const key = getMacKey(opts);
-    if (key === undefined)
-      throw new Error('"cmac key" expected Uint8Array of length 16/24/32, got length=undefined');
-    abytes(key, undefined, 'cmac key');
-    if (key.length !== 16 && key.length !== 24 && key.length !== 32)
-      throw new Error(
-        '"cmac key" expected Uint8Array of length 16/24/32, got length=' + key.length
-      );
-    mod.segments['state.key_chunks'][_batchPos].set(key);
-    mod.macInit(_batchPos, key.length);
-  },
-});
-
-// NIST SP 800-38D §6.4 / §7.1:
-// raw GHASH takes the 16-byte hash subkey H = CIPH_K(0^128), not the AES key K.
-export const ghash: HashDef<TYPES.GHASH, MACOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 16,
-  outputLen: 16,
-  init(_batchPos, _maxBlocks, mod, _hash, opts) {
-    const key = getMacKey(opts);
-    if (key === undefined)
-      throw new Error('"key" expected Uint8Array of length 16, got type=undefined');
-    abytes(key, 16, 'key');
-    mod.segments['state.ghash.h_chunks'][_batchPos].set(key);
-    mod.macInit(_batchPos);
-  },
-});
-// RFC 8452 §3 / Appendix A:
-// raw POLYVAL takes a 16-byte field element H and shares the GHASH core via
-// the reversed byte/bit convention.
-export const polyval: HashDef<TYPES.POLYVAL, MACOpts> = /* @__PURE__ */ Object.freeze({
-  blockLen: 16,
-  outputLen: 16,
-  init(_batchPos, _maxBlocks, mod, _hash, opts) {
-    const key = getMacKey(opts);
-    if (key === undefined)
-      throw new Error('"key" expected Uint8Array of length 16, got type=undefined');
-    abytes(key, 16, 'key');
-    mod.segments['state.ghash.h_chunks'][_batchPos].set(key);
-    mod.macInit(_batchPos);
-  },
-});
-
 // NOTE: safe for tree-shaking since used only in building process
 // prettier-ignore
 const defs = {
@@ -577,7 +506,6 @@ const defs = {
   sha224, sha256, sha384, sha512, sha512_224, sha512_256, // sha2
   sha1, ripemd160, md5, // legacy
   blake224, blake256, blake384, blake512, blake2s, blake2b, blake3, // blake
-  poly1305, ghash, polyval, cmac, // MAC
 } as const;
 
 // Map each name to module
@@ -616,11 +544,6 @@ const MOD_OF = {
   blake2s: 'blake2s',
   blake2b: 'blake2b',
   blake3: 'blake3',
-  // Mac
-  poly1305: 'poly1305',
-  ghash: 'ghash',
-  polyval: 'polyval',
-  cmac: 'cmac',
 } as const satisfies { [K in keyof typeof defs & string]: Modules };
 // Verifies that definition actually can be used with module
 function buildDefinitions<D extends Record<string, unknown>, M extends { [K in keyof D]: Modules }>(
@@ -655,10 +578,9 @@ export const argon2id = ((mod, deps, platform) =>
 //   string,
 //   GenericDefinition<any, any, any>
 // >;
-const KDFStub = { path: 'kdf.ts', fn: 'mkKDFStub' };
 export const GenericDefinitions = {
-  scrypt: { mod: 'scrypt', deps: ['sha256'], stub: KDFStub },
-  argon2d: { mod: 'argon2', deps: ['blake2b'], stub: KDFStub },
-  argon2i: { mod: 'argon2', deps: ['blake2b'], stub: KDFStub },
-  argon2id: { mod: 'argon2', deps: ['blake2b'], stub: KDFStub },
+  scrypt: { mod: 'scrypt', deps: ['sha256'] },
+  argon2d: { mod: 'argon2', deps: ['blake2b'] },
+  argon2i: { mod: 'argon2', deps: ['blake2b'] },
+  argon2id: { mod: 'argon2', deps: ['blake2b'] },
 };

@@ -3,7 +3,6 @@ import compare from '@paulmillr/jsbt/benchmark-compare.js';
 import { deepStrictEqual } from 'node:assert';
 import * as js from '../../src/targets/js/index.ts';
 import * as wasm from '../../src/targets/wasm/index.ts';
-import * as webcrypto from '../../src/webcrypto.ts';
 // import * as js_threads from '../../src/targets/js_threads/index.ts';
 import { hash as b3rs } from 'blake3-wasm-rs';
 import * as wasm_threads from '../../src/targets/wasm_threads/index.ts';
@@ -13,9 +12,7 @@ import { NOBLE } from '../../test/noble-all.ts';
 // hash wasm
 import * as hashWasm from 'hash-wasm';
 import { createHash, getHashes } from 'node:crypto';
-import * as stubs from '../../src/targets/stub/index.ts';
 import { WP } from '../../src/workers.ts';
-for (const k in wasm) if (stubs[k]?.install) stubs[k].install(wasm[k]); // check that it doesn't kill performance
 
 const HWASM = {
   sha3_224: (buf) => hashWasm.sha3(buf, 224),
@@ -105,24 +102,6 @@ const HASHES = {
   // ripemd160: gen('ripemd160'),
 };
 
-const WEB_HASHES = [
-  ['sha1', webcrypto.sha1],
-  ['sha224', webcrypto.sha224],
-  ['sha256', webcrypto.sha256],
-  ['sha384', webcrypto.sha384],
-  ['sha512', webcrypto.sha512],
-  ['sha3_256', webcrypto.sha3_256],
-  ['sha3_384', webcrypto.sha3_384],
-  ['sha3_512', webcrypto.sha3_512],
-] as const;
-async function addWebHashes() {
-  for (const [name, hash] of WEB_HASHES) {
-    if (!HASHES[name]) continue;
-    if (!(await hash.isSupported())) continue;
-    HASHES[name].wasm.webcrypto = (buf: Uint8Array) => hash.async(buf);
-  }
-}
-
 async function sanityCheck() {
   // buffer title, iteration count, data
   const buffers = {
@@ -155,7 +134,6 @@ async function sanityCheck() {
 }
 
 async function main() {
-  await addWebHashes();
   await sanityCheck();
   // Need to run sanity check first, so threads installed
   await WP.waitOnline();

@@ -7,7 +7,6 @@ import { getPbkdf2Fast, type HashInstance } from './hashes-abstract.ts';
 import { hmac } from './hmac.ts';
 import type { ARGON2, SCRYPT } from './targets/types.ts';
 import {
-  abool,
   abytes,
   anumber,
   checkOpts,
@@ -43,12 +42,6 @@ export type KDF<Opts extends KDFOpts> = ((
   getPlatform: () => string | undefined;
   getDefinition: () => any;
 };
-type KDFRun<Opts extends KDFOpts> = (password: KDFInput, salt: KDFInput, opts: Opts) => Uint8Array;
-type KDFRunAsync<Opts extends KDFOpts> = (
-  password: KDFInput,
-  salt: KDFInput,
-  opts: Opts
-) => Promise<Uint8Array>;
 
 /**
  * Helper for KDFs: consumes uint8array or string.
@@ -58,14 +51,6 @@ type KDFRunAsync<Opts extends KDFOpts> = (
 function kdfInputToBytes(data: KDFInput, errorTitle = ''): Uint8Array {
   if (typeof data === 'string') return utf8ToBytes(data);
   return abytes(data, undefined, errorTitle);
-}
-
-const BRAND = /* @__PURE__ */ Symbol('kdf_impl_brand');
-const brandSet = /* @__PURE__ */ new WeakSet<object>();
-function isBranded(x: unknown): x is object {
-  return typeof x === 'function' || (typeof x === 'object' && x !== null)
-    ? brandSet.has(x as object)
-    : false;
 }
 
 function mkKDF<O extends KDFOpts>(
@@ -106,93 +91,7 @@ function mkKDF<O extends KDFOpts>(
     getPlatform: () => platform,
     getDefinition: () => definition,
   });
-  Object.defineProperty(res, BRAND, { value: true, enumerable: false });
-  brandSet.add(res);
   return Object.freeze(res) as KDF<O>;
-}
-
-/**
- * Wrap a noble-hashes KDF as an awasm KDF implementation.
- * @param definition - definition object exposed through `getDefinition()`.
- * @param run - synchronous noble KDF function.
- * @param runAsync - asynchronous noble KDF function.
- * @param platform - backend platform label.
- * @returns Installed noble-backed KDF surface.
- */
-export function mkKDFNoble<O extends KDFOpts>(
-  definition: any,
-  run: KDFRun<O>,
-  runAsync: KDFRunAsync<O>,
-  platform = 'noble'
-): KDF<O> {
-  const checkNobleOpts = (opts: O) => {
-    // checkOpts rejects non-object options before we treat them as KDF option fields.
-    const checked = checkOpts({}, opts as O) as O & KDFOpts;
-    if (checked.nextTick !== undefined) throw new Error('"nextTick" is not supported');
-    return checked as O;
-  };
-  const runSync = run as KDFRun<O>;
-  const runAsyncFn = runAsync as KDFRunAsync<O>;
-  const kdf = ((password: KDFInput, salt: KDFInput, opts = {} as O) => {
-    return runSync(password, salt, checkNobleOpts(opts));
-  }) as KDF<O>;
-  Object.assign(kdf, {
-    async: async (password: KDFInput, salt: KDFInput, opts = {} as O) =>
-      runAsyncFn(password, salt, checkNobleOpts(opts)),
-    getPlatform: () => platform,
-    getDefinition: () => definition,
-  });
-  Object.defineProperty(kdf, BRAND, { value: true, enumerable: false });
-  brandSet.add(kdf);
-  return Object.freeze(kdf) as KDF<O>;
-}
-
-type InstallOpts = { onlyMissing?: boolean };
-type Stub<Opts extends KDFOpts> = { install: (impl: KDF<Opts>, opts?: InstallOpts) => void };
-/**
- * Create an installable KDF stub for targets that attach the real implementation later.
- * @param _def_ - definition factory that installed implementations must report via
- *   `getDefinition()`.
- * @returns Frozen stub KDF that forwards to the installed implementation once available.
- */
-export function mkKDFStub<Opts extends KDFOpts>(
-  _def_: (mod: any, deps: any, platform: string) => KDF<Opts>
-): KDF<Opts> & Stub<Opts> {
-  const _def = _def_ as (mod: any, deps: any, platform: string) => KDF<Opts>;
-  let inner: KDF<Opts> | undefined;
-  function checkInner(inner: KDF<Opts> | undefined): asserts inner is KDF<Opts> {
-    if (inner === undefined) throw new Error('implementation not installed');
-  }
-  const kdf = ((password: KDFInput, salt: KDFInput, opts = {} as Opts) => {
-    checkInner(inner);
-    return inner(password, salt, opts);
-  }) as KDF<Opts> & Stub<Opts>;
-  Object.assign(kdf, {
-    async: async (password: KDFInput, salt: KDFInput, opts = {} as Opts) => {
-      checkInner(inner);
-      return inner.async(password, salt, opts);
-    },
-    getPlatform: () => {
-      checkInner(inner);
-      return inner.getPlatform();
-    },
-    getDefinition: () => {
-      checkInner(inner);
-      return inner.getDefinition();
-    },
-    install: (impl: KDF<Opts>, opts = {} as InstallOpts) => {
-      const { onlyMissing } = opts as InstallOpts;
-      if (onlyMissing !== undefined) abool(onlyMissing);
-      if (onlyMissing && inner !== undefined) return;
-      if (!isBranded(impl)) throw new Error('install: non-branded implementation');
-      // NOTE: this strict check works because all implementations use the same
-      // exported KDF factory function, so a same-shaped different KDF family
-      // cannot be installed here.
-      if (impl.getDefinition() !== _def) throw new Error('wrong implementation definition');
-      inner = impl as KDF<Opts>;
-    },
-  });
-  return Object.freeze(kdf) as KDF<Opts> & Stub<Opts>;
 }
 
 /**
