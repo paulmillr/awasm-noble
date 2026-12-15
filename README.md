@@ -5,14 +5,12 @@
 Auditable WASM implementation of cryptographic hashes & ciphers.
 
 - 🔒 Auditable: reproducible binaries produced from JS source code
-- 🔻 Tree-shakeable: unused code is excluded from your builds
-- 🏎 Fast: [6-10 GB/s for BLAKE3](#speed), 6.4 GB/s for ChaCha20
+- 🏎 Fast: [12 GB/s for BLAKE3](#speed), 6.8 GB/s for ChaCha20
 - 🔍 Reliable: tests from noble packages, zeroization tests
-- 🧵 Different backends: wasm (SIMD), threaded wasm (web workers)
-- 🎫 Stubs: switch between backends based on app needs
+- 🎫 Stubs: switch between wasm (simd) & wasm_threads (web workers) easily
 - 🔗 Synchronous by default, with optional async methods
 - 🦘 Includes SHA, RIPEMD, BLAKE, PBKDF, Scrypt, Argon2, Salsa, ChaCha, AES
-- 🪶 Lightweight
+- 🪶 Lightweight: unused code is excluded from your builds
 
 ### This library belongs to _awasm_
 
