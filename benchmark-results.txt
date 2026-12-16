@@ -1,0 +1,249 @@
+# @awasm/noble vs pure-JS noble HEAD Benchmarks
+
+Date:                 2026-12-16T11:39:42.540Z
+CPU:                  AMD Ryzen 9 9900X 12-Core Processor (24 threads)
+OS / Arch:            linux 6.12.118+deb13-amd64 (x64)
+Node:                 v24.23.0
+@awasm/noble:         1216-pq@f02e1f5b (feat: add WASM128 SIMD post-quantum schemes (ML-KEM, ML-DSA, SLH-DSA, Falcon))
+@noble/hashes HEAD:   1216-work@e9e16fc1 (blake2/blake3: avoid BE input mutation and 8 GiB offset truncation)
+@noble/ciphers HEAD:  1216-work@a2c0379e (Fix managedNonce validation, CTR nonce overlap, and ARX overflow preflight)
+@noble/pq HEAD:       main@6daec8b0 (Update docs)
+
+Notes: Every algorithm output is cross-validated (JS HEAD == awasm) before timing. ML-DSA, Falcon, and SLH-DSA use fixed deterministic seeds and extraEntropy so rejection sampling paths are identical.
+
+## Hashes — 32B (latency)
+
+| algorithm     |      js |  awasm | speedup |
+| ------------- | ------: | -----: | ------: |
+| sha224        |  218 ns | 222 ns |   0.98x |
+| sha256        |  227 ns | 150 ns |   1.51x |
+| sha384        |  755 ns | 249 ns |   3.04x |
+| sha512        |  773 ns | 223 ns |   3.48x |
+| sha512_224    |  757 ns | 252 ns |   3.01x |
+| sha512_256    |  759 ns | 250 ns |   3.04x |
+| sha3_224      |  584 ns | 262 ns |   2.23x |
+| sha3_256      |  598 ns | 270 ns |   2.21x |
+| sha3_384      |  626 ns | 269 ns |   2.32x |
+| sha3_512      |  642 ns | 282 ns |   2.28x |
+| keccak_224    |  585 ns | 264 ns |   2.22x |
+| keccak_256    |  591 ns | 262 ns |   2.25x |
+| keccak_384    |  608 ns | 273 ns |   2.23x |
+| keccak_512    |  635 ns | 287 ns |   2.21x |
+| shake128      | 1123 ns | 259 ns |   4.33x |
+| shake256      | 1120 ns | 271 ns |   4.14x |
+| shake128_32   | 1120 ns | 270 ns |   4.15x |
+| shake256_64   | 1126 ns | 281 ns |   4.01x |
+| turboshake128 | 1092 ns | 163 ns |   6.68x |
+| turboshake256 | 1080 ns | 178 ns |   6.08x |
+| kt128         | 1150 ns | 144 ns |   7.98x |
+| kt256         | 1148 ns | 170 ns |   6.77x |
+| blake2s       |  191 ns | 111 ns |   1.72x |
+| blake2b       |  994 ns | 144 ns |   6.92x |
+| blake3        |  117 ns | 112 ns |   1.05x |
+| sha1          |  459 ns |  89 ns |   5.14x |
+| ripemd160     |  172 ns | 121 ns |   1.42x |
+| md5           |  420 ns | 100 ns |   4.20x |
+
+## Hashes — 1MB (throughput)
+
+| algorithm     |        js |      awasm | speedup |
+| ------------- | --------: | ---------: | ------: |
+| sha224        | 409 MiB/s |  616 MiB/s |   1.51x |
+| sha256        | 406 MiB/s |  616 MiB/s |   1.52x |
+| sha384        | 186 MiB/s |  948 MiB/s |   5.11x |
+| sha512        | 185 MiB/s |  948 MiB/s |   5.13x |
+| sha512_224    | 189 MiB/s |  949 MiB/s |   5.03x |
+| sha512_256    | 189 MiB/s |  948 MiB/s |   5.03x |
+| sha3_224      | 296 MiB/s |  637 MiB/s |   2.16x |
+| sha3_256      | 282 MiB/s |  605 MiB/s |   2.14x |
+| sha3_384      | 225 MiB/s |  465 MiB/s |   2.07x |
+| sha3_512      | 161 MiB/s |  323 MiB/s |   2.01x |
+| keccak_224    | 298 MiB/s |  639 MiB/s |   2.14x |
+| keccak_256    | 284 MiB/s |  603 MiB/s |   2.13x |
+| keccak_384    | 225 MiB/s |  464 MiB/s |   2.07x |
+| keccak_512    | 161 MiB/s |  323 MiB/s |   2.01x |
+| shake128      | 337 MiB/s |  740 MiB/s |   2.19x |
+| shake256      | 282 MiB/s |  605 MiB/s |   2.15x |
+| shake128_32   | 339 MiB/s |  742 MiB/s |   2.19x |
+| shake256_64   | 284 MiB/s |  605 MiB/s |   2.13x |
+| turboshake128 | 565 MiB/s | 1.29 GiB/s |   2.33x |
+| turboshake256 | 486 MiB/s | 1.05 GiB/s |   2.22x |
+| kt128         | 530 MiB/s | 1.95 GiB/s |   3.77x |
+| kt256         | 454 MiB/s | 1.58 GiB/s |   3.55x |
+| blake2s       | 505 MiB/s | 1.02 GiB/s |   2.07x |
+| blake2b       | 293 MiB/s | 1.60 GiB/s |   5.60x |
+| blake3        | 982 MiB/s | 1.77 GiB/s |   1.84x |
+| sha1          | 859 MiB/s | 1.37 GiB/s |   1.64x |
+| ripemd160     | 676 MiB/s |  816 MiB/s |   1.21x |
+| md5           | 989 MiB/s | 1.00 GiB/s |   1.04x |
+
+## Hashes — Parallel (throughput)
+
+| algorithm               |        js |      awasm | awasm_threads | wasm vs js | threads vs js |
+| ----------------------- | --------: | ---------: | ------------: | ---------: | ------------: |
+| sha256 (128x1MB)        | 385 MiB/s |  923 MiB/s |    9.01 GiB/s |      2.39x |         23.9x |
+| sha512 (128x1MB)        | 187 MiB/s |  790 MiB/s |    8.92 GiB/s |      4.23x |         48.9x |
+| sha3_256 (128x1MB)      | 280 MiB/s |  801 MiB/s |    7.91 GiB/s |      2.86x |         29.0x |
+| sha3_512 (128x1MB)      | 160 MiB/s |  437 MiB/s |    4.57 GiB/s |      2.74x |         29.3x |
+| turboshake128 (128x1MB) | 561 MiB/s | 1.74 GiB/s |    12.3 GiB/s |      3.18x |         22.5x |
+| turboshake256 (128x1MB) | 481 MiB/s | 1.46 GiB/s |    10.6 GiB/s |      3.10x |         22.5x |
+| kt128 (128x1MB)         | 524 MiB/s | 1.96 GiB/s |    15.5 GiB/s |      3.83x |         30.3x |
+| kt256 (128x1MB)         | 451 MiB/s | 1.58 GiB/s |    12.5 GiB/s |      3.59x |         28.3x |
+| blake2s (128x1MB)       | 502 MiB/s | 1.34 GiB/s |    11.5 GiB/s |      2.73x |         23.5x |
+| blake2b (128x1MB)       | 290 MiB/s | 1.31 GiB/s |    13.8 GiB/s |      4.62x |         48.6x |
+| blake3 (128x1MB)        | 943 MiB/s | 1.70 GiB/s |    13.1 GiB/s |      1.85x |         14.2x |
+| sha1 (128x1MB)          | 836 MiB/s | 1.23 GiB/s |    9.01 GiB/s |      1.50x |         11.0x |
+| ripemd160 (128x1MB)     | 658 MiB/s |  731 MiB/s |    6.62 GiB/s |      1.11x |         10.3x |
+| md5 (128x1MB)           | 951 MiB/s | 1.19 GiB/s |    13.7 GiB/s |      1.29x |         14.8x |
+| blake3 (1x100MB)        | 967 MiB/s | 1.68 GiB/s |    9.78 GiB/s |      1.78x |         10.4x |
+| kt128 (1x100MB)         | 525 MiB/s | 1.92 GiB/s |    15.8 GiB/s |      3.75x |         30.9x |
+| kt256 (1x100MB)         | 444 MiB/s | 1.57 GiB/s |    13.7 GiB/s |      3.62x |         31.5x |
+
+## MAC & KDF (latency)
+
+| algorithm                      |      js |   awasm | speedup |
+| ------------------------------ | ------: | ------: | ------: |
+| hmac(sha256, 32B)              | 2603 ns | 3861 ns |   0.67x |
+| hmac(sha512, 32B)              | 5050 ns | 6087 ns |   0.83x |
+| blake3(key, 32B)               | 1341 ns |  283 ns |   4.74x |
+| hkdf(sha256)                   | 5057 ns | 12.7 μs |   0.40x |
+| blake3(context, 32B)           | 2195 ns |  574 ns |   3.82x |
+| pbkdf2(sha256, c: 2**18)       |  149 ms | 55.9 ms |   2.66x |
+| pbkdf2(sha512, c: 2**18)       |  416 ms | 70.6 ms |   5.88x |
+| scrypt(N: 2**19, r: 8, p: 1)   |  699 ms |  635 ms |   1.10x |
+| argon2d(t: 1, m: 128MB, p: 1)  |  180 ms | 87.4 ms |   2.06x |
+| argon2i(t: 1, m: 128MB, p: 1)  |  182 ms | 85.8 ms |   2.12x |
+| argon2id(t: 1, m: 128MB, p: 1) |  187 ms |  109 ms |   1.73x |
+
+## Ciphers — 32B (latency)
+
+| algorithm                |      js |   awasm | speedup |
+| ------------------------ | ------: | ------: | ------: |
+| chacha20poly1305         |  701 ns |  569 ns |   1.23x |
+| xchacha20poly1305        |  781 ns |  844 ns |   0.93x |
+| xsalsa20poly1305         | 2231 ns |  947 ns |   2.36x |
+| aes-gcm-256              | 1256 ns |  762 ns |   1.65x |
+| aes-gcm-siv-256          | 1917 ns | 1412 ns |   1.36x |
+| aes-siv-256              | 9188 ns | 1478 ns |   6.21x |
+| aes-siv-512              | 13.4 μs | 1632 ns |   8.23x |
+| chacha20                 |  769 ns |  468 ns |   1.64x |
+| xchacha20                | 1114 ns |  722 ns |   1.54x |
+| aes-ecb-256              | 1346 ns |  541 ns |   2.49x |
+| aes-cbc-256              |  936 ns |  595 ns |   1.57x |
+| aes-ctr-256              |  733 ns |  439 ns |   1.67x |
+| aes-cfb-256              | 1602 ns |  506 ns |   3.17x |
+| aes-ofb-256 (awasm-only) |     n/a |  501 ns |     n/a |
+
+## Ciphers — 10MB (throughput)
+
+| algorithm                |        js |      awasm | awasm_threads | wasm vs js | threads vs js |
+| ------------------------ | --------: | ---------: | ------------: | ---------: | ------------: |
+| chacha20poly1305         | 537 MiB/s |  994 MiB/s |    3.51 GiB/s |      1.85x |         6.68x |
+| xchacha20poly1305        | 556 MiB/s | 1.01 GiB/s |    3.46 GiB/s |      1.86x |         6.38x |
+| xsalsa20poly1305         | 507 MiB/s |  967 MiB/s |    2.98 GiB/s |      1.91x |         6.01x |
+| aes-gcm-256              | 237 MiB/s |  325 MiB/s |    2.11 GiB/s |      1.37x |         9.10x |
+| aes-gcm-siv-256          | 232 MiB/s |  317 MiB/s |    1.26 GiB/s |      1.37x |         5.58x |
+| aes-siv-256              | 141 MiB/s |  247 MiB/s |     340 MiB/s |      1.75x |         2.42x |
+| aes-siv-512              | 116 MiB/s |  179 MiB/s |     266 MiB/s |      1.54x |         2.29x |
+| chacha20                 | 809 MiB/s | 1.35 GiB/s |    5.12 GiB/s |      1.70x |         6.49x |
+| xchacha20                | 789 MiB/s | 1.38 GiB/s |    5.02 GiB/s |      1.79x |         6.51x |
+| aes-ecb-256              | 199 MiB/s |  355 MiB/s |    2.50 GiB/s |      1.78x |         12.8x |
+| aes-cbc-256              | 322 MiB/s |  359 MiB/s |     358 MiB/s |      1.11x |         1.11x |
+| aes-ctr-256              | 348 MiB/s |  440 MiB/s |    2.73 GiB/s |      1.26x |         8.02x |
+| aes-cfb-256              | 199 MiB/s |  360 MiB/s |     361 MiB/s |      1.80x |         1.81x |
+| aes-ofb-256 (awasm-only) |       n/a |  364 MiB/s |     363 MiB/s |        n/a |           n/a |
+
+## ML-KEM (FIPS 203)
+
+| algorithm                         |      js |   awasm | speedup |
+| --------------------------------- | ------: | ------: | ------: |
+| ml_kem512 keygen                  | 29.1 μs | 9063 ns |   3.21x |
+| ml_kem512 encapsulate             | 31.3 μs | 9446 ns |   3.31x |
+| ml_kem512 decapsulate             | 43.1 μs | 12.7 μs |   3.39x |
+| ml_kem512 prepare                 | 14.5 μs | 6077 ns |   2.39x |
+| ml_kem512 encapsulate (prepared)  | 17.9 μs | 5162 ns |   3.47x |
+| ml_kem512 decapsulate (prepared)  | 31.1 μs | 8947 ns |   3.48x |
+| ml_kem768 keygen                  | 45.1 μs | 14.2 μs |   3.18x |
+| ml_kem768 encapsulate             | 49.3 μs | 15.2 μs |   3.24x |
+| ml_kem768 decapsulate             | 62.7 μs | 19.8 μs |   3.17x |
+| ml_kem768 prepare                 | 26.4 μs | 10.2 μs |   2.58x |
+| ml_kem768 encapsulate (prepared)  | 21.4 μs | 6237 ns |   3.43x |
+| ml_kem768 decapsulate (prepared)  | 37.8 μs | 11.2 μs |   3.36x |
+| ml_kem1024 keygen                 | 66.5 μs | 21.2 μs |   3.14x |
+| ml_kem1024 encapsulate            | 71.3 μs | 22.2 μs |   3.22x |
+| ml_kem1024 decapsulate            | 88.7 μs | 28.2 μs |   3.14x |
+| ml_kem1024 prepare                | 42.3 μs | 15.7 μs |   2.69x |
+| ml_kem1024 encapsulate (prepared) | 27.6 μs | 7839 ns |   3.52x |
+| ml_kem1024 decapsulate (prepared) | 46.2 μs | 14.5 μs |   3.19x |
+
+## ML-DSA (FIPS 204)
+
+| algorithm       |      js |   awasm | speedup |
+| --------------- | ------: | ------: | ------: |
+| ml_dsa44 keygen | 91.3 μs | 35.2 μs |   2.60x |
+| ml_dsa44 sign   |  373 μs |  186 μs |   2.00x |
+| ml_dsa44 verify | 91.7 μs | 38.6 μs |   2.37x |
+| ml_dsa65 keygen |  152 μs | 58.7 μs |   2.60x |
+| ml_dsa65 sign   |  626 μs |  318 μs |   1.97x |
+| ml_dsa65 verify |  148 μs | 60.8 μs |   2.43x |
+| ml_dsa87 keygen |  250 μs | 94.1 μs |   2.66x |
+| ml_dsa87 sign   |  401 μs |  177 μs |   2.27x |
+| ml_dsa87 verify |  247 μs |   98 μs |   2.52x |
+
+## SLH-DSA (FIPS 205)
+
+| algorithm                 |      js |   awasm | awasm_threads | wasm vs js | threads vs js |
+| ------------------------- | ------: | ------: | ------------: | ---------: | ------------: |
+| slh_dsa_sha2_128f keygen  |  727 μs |  312 μs |        136 μs |      2.33x |         5.36x |
+| slh_dsa_sha2_128f sign    | 17.3 ms | 7.02 ms |       2.76 ms |      2.46x |         6.24x |
+| slh_dsa_sha2_128f verify  | 1.09 ms |  723 μs |        413 μs |      1.50x |         2.63x |
+| slh_dsa_shake_128f keygen | 2.97 ms |  682 μs |        145 μs |      4.36x |         20.5x |
+| slh_dsa_shake_128f sign   | 70.4 ms | 15.4 ms |       3.17 ms |      4.56x |         22.2x |
+| slh_dsa_shake_128f verify | 4.24 ms |  1.3 ms |        796 μs |      3.25x |         5.33x |
+| slh_dsa_sha2_192f keygen  | 1.12 ms |  454 μs |        138 μs |      2.46x |         8.10x |
+| slh_dsa_sha2_192f sign    | 33.5 ms | 12.1 ms |       3.22 ms |      2.76x |         10.4x |
+| slh_dsa_sha2_192f verify  | 1.86 ms | 1.05 ms |        557 μs |      1.78x |         3.34x |
+| slh_dsa_shake_192f keygen | 4.36 ms |  992 μs |        181 μs |      4.39x |         24.1x |
+| slh_dsa_shake_192f sign   |  114 ms | 25.3 ms |       5.18 ms |      4.49x |         21.9x |
+| slh_dsa_shake_192f verify | 6.19 ms | 1.87 ms |        763 μs |      3.31x |         8.11x |
+| slh_dsa_sha2_256f keygen  | 3.01 ms | 1.18 ms |        224 μs |      2.55x |         13.4x |
+| slh_dsa_sha2_256f sign    | 70.9 ms | 25.2 ms |        4.7 ms |      2.81x |         15.1x |
+| slh_dsa_sha2_256f verify  | 1.94 ms | 1.07 ms |        694 μs |      1.82x |         2.80x |
+| slh_dsa_shake_256f keygen | 11.7 ms | 2.56 ms |        328 μs |      4.56x |         35.6x |
+| slh_dsa_shake_256f sign   |  242 ms | 51.8 ms |       7.14 ms |      4.66x |         33.8x |
+| slh_dsa_shake_256f verify | 6.51 ms | 1.94 ms |        887 μs |      3.36x |         7.33x |
+| slh_dsa_sha2_128s keygen  | 47.2 ms | 19.3 ms |       1.84 ms |      2.44x |         25.6x |
+| slh_dsa_sha2_128s sign    |  373 ms |  149 ms |       15.4 ms |      2.51x |         24.1x |
+| slh_dsa_sha2_128s verify  |  389 μs |  267 μs |        168 μs |      1.45x |         2.32x |
+| slh_dsa_shake_128s keygen |  201 ms | 43.1 ms |        4.3 ms |      4.65x |         46.7x |
+| slh_dsa_shake_128s sign   |  1.52 s |  332 ms |         34 ms |      4.56x |         44.6x |
+| slh_dsa_shake_128s verify | 1.43 ms |  447 μs |        287 μs |      3.20x |         4.97x |
+| slh_dsa_sha2_192s keygen  | 72.6 ms | 28.7 ms |       2.73 ms |      2.53x |         26.6x |
+| slh_dsa_sha2_192s sign    |  819 ms |  289 ms |       33.6 ms |      2.83x |         24.3x |
+| slh_dsa_sha2_192s verify  |  754 μs |  386 μs |        264 μs |      1.95x |         2.86x |
+| slh_dsa_shake_192s keygen |  289 ms | 62.9 ms |        6.3 ms |      4.59x |         45.8x |
+| slh_dsa_shake_192s sign   |  2.66 s |  566 ms |       66.8 ms |      4.70x |         39.9x |
+| slh_dsa_shake_192s verify | 2.29 ms |  681 μs |        314 μs |      3.37x |         7.30x |
+| slh_dsa_sha2_256s keygen  | 48.9 ms |   19 ms |       1.95 ms |      2.57x |         25.1x |
+| slh_dsa_sha2_256s sign    |  800 ms |  265 ms |       36.7 ms |      3.02x |         21.8x |
+| slh_dsa_sha2_256s verify  | 1.08 ms |  548 μs |        365 μs |      1.97x |         2.95x |
+| slh_dsa_shake_256s keygen |  190 ms | 40.4 ms |       4.31 ms |      4.71x |         44.2x |
+| slh_dsa_shake_256s sign   |   2.3 s |  484 ms |         58 ms |      4.74x |         39.6x |
+| slh_dsa_shake_256s verify | 3.15 ms |  935 μs |        484 μs |      3.36x |         6.50x |
+
+## Falcon
+
+| algorithm               |      js |   awasm | speedup |
+| ----------------------- | ------: | ------: | ------: |
+| falcon512 keygen        | 7.73 ms |  4.6 ms |   1.68x |
+| falcon512 sign          |  258 μs |  169 μs |   1.53x |
+| falcon512 verify        | 19.3 μs | 8344 ns |   2.31x |
+| falcon512padded keygen  |  8.2 ms | 4.87 ms |   1.69x |
+| falcon512padded sign    |  278 μs |  170 μs |   1.63x |
+| falcon512padded verify  | 20.3 μs | 8326 ns |   2.44x |
+| falcon1024 keygen       | 17.8 ms |   11 ms |   1.62x |
+| falcon1024 sign         |  537 μs |  350 μs |   1.53x |
+| falcon1024 verify       |   39 μs |   15 μs |   2.60x |
+| falcon1024padded keygen | 15.5 ms | 9.86 ms |   1.57x |
+| falcon1024padded sign   |  533 μs |  347 μs |   1.54x |
+| falcon1024padded verify | 39.5 μs | 14.9 μs |   2.65x |
