@@ -53,6 +53,8 @@ async function main_threads() {
     'sha512',
     'sha3_256',
     'sha3_512',
+    'turboshake128',
+    'kt128',
     'blake2b',
     'blake2s',
     'blake3',

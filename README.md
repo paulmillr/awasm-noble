@@ -5,11 +5,11 @@
 Auditable WASM implementation of cryptographic hashes & ciphers.
 
 - 🔒 Auditable: reproducible binaries produced from JS source code
-- 🏎 Fast: [10-15 GB/s hashing](#speed), 8 GB/s for ChaCha20
+- 🏎 Fast: [10-17 GB/s hashing](#speed), 7 GB/s for ChaCha20
 - 🔍 Reliable: tests from noble packages, zeroization tests
 - Two backends: simd wasm and multi-core wasm_threads
 - 🔗 Synchronous by default, with optional async methods
-- 🦘 Includes SHA, RIPEMD, BLAKE, PBKDF, Scrypt, Argon2, Salsa, ChaCha, AES
+- 🦘 Includes SHA2, SHA3, RIPEMD, MD5, BLAKE, PBKDF, Scrypt, Argon2, Salsa, ChaCha, AES
 - 🪶 Lightweight: unused code is excluded from your builds
 
 ### This library belongs to _noble_ cryptography
@@ -31,8 +31,6 @@ Auditable WASM implementation of cryptographic hashes & ciphers.
 ## Usage
 
 > `npm install @awasm/noble`
-
-> `deno add jsr:@awasm/noble`
 
 ```ts
 import { sha224, sha256, sha384, sha512, sha512_224, sha512_256 } from '@awasm/noble';
@@ -65,6 +63,7 @@ blake3(new Uint8Array([0xca, 0xfe]));
   + [Async](#async)
   + [Zero-allocation](#zero-allocation)
 * [Examples](#examples)
+  + [KangarooTwelve & TurboSHAKE](#kangarootwelve--turboshake)
   + [Encrypt with XChaCha20Poly1305](#encrypt-with-xchacha20poly1305)
   + [Encrypt with AES](#encrypt-with-aes)
   + [Auto-managed nonce](#auto-managed-nonce)
@@ -72,10 +71,10 @@ blake3(new Uint8Array([0xca, 0xfe]));
   + [Streaming ciphers](#streaming-ciphers)
   + [Scrypt, Argon, PBKDF](#scrypt-argon-pbkdf)
 * [Internals](#internals)
+  + [What is the build process?](#what-is-the-build-process)
   + [Why one package for hashes & ciphers?](#why-one-package-for-hashes--ciphers)
   + [Differences from noble](#differences-from-noble)
   + [Deno and Web Workers](#deno-and-web-workers)
-  + [Contributing](#contributing)
 * [Speed](#speed)
   + [wasm_threads](#wasm_threads)
   + [wasm (no threads)](#wasm-no-threads)
@@ -148,12 +147,11 @@ for (const hash of [sha256, sha256wasm_threads]) {
 ### Threads
 
 ```ts
-import { blake3 } from '@awasm/noble/wasm_threads.js';
-import { xchacha20poly1305 } from '@awasm/noble/wasm_threads.js';
-import { sha256 } from '@awasm/noble/wasm_threads.js';
+import { blake3, kt128, sha256, xchacha20poly1305 } from '@awasm/noble/wasm_threads.js';
 import { deepStrictEqual } from 'node:assert';
 
 blake3(new Uint8Array(1024 * 1024 * 1024)); // 1gb
+kt128(new Uint8Array(1024 * 1024 * 1024)); // 1gb
 
 deepStrictEqual(sha256.parallel([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])]), [
   sha256(new Uint8Array([1, 2, 3])),
@@ -162,22 +160,20 @@ deepStrictEqual(sha256.parallel([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5
 ```
 
 ```ts
-// Benchmark blake3
-import { blake3 } from '@awasm/noble/wasm_threads.js';
+// Benchmark blake3 / kt128
+import { blake3, kt128 } from '@awasm/noble/wasm_threads.js';
+import { WP } from '@awasm/noble/workers.js';
 async function main() {
-  function hex(bytes) {
-    return Array.from(bytes).map(byte => byte.toString(16).padStart(2, '0')).join('');
+  function hex(bytes: Uint8Array) {
+    return Array.from(bytes)
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('');
   }
-  // warm-up JIT
-  for (let i = 0; i < 20; i++) {
-    blake3.parallel([new Uint8Array(1024 * 1024)]);
-    await Promise.resolve();
-  }
-  // benchmark
+  await WP.waitOnline();
   for (let i = 0; i < 5; i++) {
-    const input = new Uint8Array(1024 * 1024 * 1024).fill(i); // 1GB of 0x00, 0x01, 0x02...
+    const input = new Uint8Array(1024 * 1024 * 1024).fill(i); // 1GB
     const start = Date.now();
-    const res = blake3(input); // or blake3.create().update().digest()
+    const res = kt128(input); // or blake3(input)
     console.log('hashed 1gb in', Date.now() - start, 'ms, result:', hex(res));
   }
 }
@@ -191,9 +187,11 @@ It requires `Cross-Origin-Opener-Policy: same-origin` & `Cross-Origin-Embedder-P
 CORS policies to work.
 Check out [`examples`](./examples) for node.js & vercel example of proper headers.
 
-BLAKE3 & most ciphers run very fast in threaded mode. Others
-(e.g. SHA256, AES-CBC) can't parallelize one large input using threads,
-but they still do it for multiple inputs, using `hash.parallel(input)`.
+BLAKE3, KangarooTwelve (`kt128` / `kt256`), and most ciphers parallelize a single large input across
+SIMD and worker threads. Sequential primitives (e.g. SHA256, TurboSHAKE, AES-CBC) can't parallelize
+one large input across threads, but hashes still parallelize multiple inputs using `hash.parallel(inputs)`.
+Use `await WP.waitOnline()` from `@awasm/noble/workers.js` if you want all worker threads initialized
+before timing or running a workload.
 
 ### Streaming
 
@@ -214,7 +212,7 @@ await sha256.stream(new Blob([new Uint8Array([1, 2, 3])]).stream(), {
 });
 ```
 
-For best performance: use chunks for <1kb messages. Use streaming for 1kb+ messages.
+Prefer `.chunks()` for multiple <1mb inputs; prefer streaming `.create().update()` or `.stream()` for >=1mb inputs.
 
 For BLAKE2s and BLAKE2b, choose the digest length when creating the stream, e.g.
 `blake2s.create({ dkLen: 16 })`. The length affects every compression step.
@@ -268,9 +266,25 @@ c.decrypt(encOut, decOut);
 deepStrictEqual(decOut, msg);
 ```
 
-Some ciphers (GCM, GCM-SIV) don't support zero-alloc mode.
+All ciphers accept an optional caller-provided `output` buffer (`encrypt(plaintext, output)`,
+`decrypt(ciphertext, output)`, `stream.update(data, output)`). `chacha20` and `xchacha20` require
+`output` to match the exact input length, `cfb` rejects overlapping input/output buffers, and AEAD
+decryption wipes any bytes written into caller `output` if tag verification fails.
 
 ## Examples
+
+### KangarooTwelve & TurboSHAKE
+
+```ts
+import { kt128, kt256, turboshake128, turboshake256 } from '@awasm/noble';
+
+const msg = new TextEncoder().encode('hello noble');
+const h1 = kt128(msg);
+const h2 = kt256(msg, { dkLen: 64, personalization: new Uint8Array([1, 2, 3]) });
+
+const t1 = turboshake128(msg, { dkLen: 32, D: 0x1f });
+const t2 = turboshake256.create({ D: 0x06 }).update(msg).xof(64);
+```
 
 ### Encrypt with XChaCha20Poly1305
 
@@ -289,7 +303,7 @@ const data_ = chacha.decrypt(ciphertext);
 
 ```ts
 import { deepStrictEqual } from 'node:assert';
-import { gcm, gcmsiv, aessiv, ctr, cfb, cbc, ecb } from '@awasm/noble';
+import { gcm, gcmsiv, aessiv, ctr, cfb, cbc, ofb, ecb } from '@awasm/noble';
 
 const plaintext = new Uint8Array(32).fill(16);
 const key = new Uint8Array(32).fill(1);
@@ -299,7 +313,7 @@ for (const cipher of [gcm, gcmsiv, aessiv]) {
   const ct = cipher(key, nonce12).encrypt(plaintext);
   deepStrictEqual(cipher(key, nonce12).decrypt(ct), plaintext);
 }
-for (const cipher of [ctr, cbc, cfb]) {
+for (const cipher of [ctr, cbc, cfb, ofb]) {
   const ct = cipher(key, nonce16).encrypt(plaintext);
   deepStrictEqual(cipher(key, nonce16).decrypt(ct), plaintext);
 }
@@ -409,7 +423,7 @@ const scr3 = await scrypt.async(Uint8Array.from([1, 2, 3]), Uint8Array.from([4, 
     console.log('progress', percentage);
   },
   nextTick: async () => {},
-  maxmem: 2 ** 32 + 128 * 8 * 1, // N * r * p * 128 + (128*r*p)
+  maxmem: 2 ** 32, // resident memory = 128 * r * N * maxP (maxP = min(p, floor(16 / (2 * r))))
 });
 ```
 
@@ -422,6 +436,7 @@ git submodule update --init --recursive
 npm install
 npm run build
 npm test
+npm run test:zeroize
 ```
 
 Contribution is easy!
@@ -437,24 +452,27 @@ Contribution is easy!
 
 - There should always be ONE worker pool, not two, for optimal performance.
   Using two packages would create two worker pools
-- The important components are reused across both parts. This would increase
-  bundle size and especially size of runtime backend
+- The important components are reused across both parts. Splitting would increase bundle size
 
 ### Differences from noble
 
 Async methods are named as `hash.async`, not `hashAsync`.
-Some functionality is not available in awasm-noble. Use noble packages for:
-keccakprg, rngAesCtr, rngChacha, kmac, cshake, ff1, blake1,
-aeskw, aeskwp, chacha8, chacha12, chacha20orig, salsa20, xsalsa20, secretbox, cmac, ghash, polyval, poly1305.
+Only two backends are shipped (`wasm` SIMD and `wasm_threads` Web Workers) with zero runtime dependencies
+— there are no `js`, `stub`, `webcrypto`, `noble`, or public `runtime` exports.
 
-- raw xor stream ciphers (chacha20/xchacha20) use same object API as other ciphers: `cipher(key, nonce).encrypt/decrypt`.
-  - in noble-ciphers they had separate xor-stream style API, while `ctr` had `encrypt/decrypt`, which was inconsistent
-  - `@awasm/noble` keeps one shape for ctr/chacha to make switching modes simpler
-- `ofb` is available in `@awasm/noble`, and is not present in noble-ciphers exports.
-- ciphers do not currently expose hash-like `.parallel(...)` API.
-  - instead, `wasm_threads` backend uses internal block batching/threading where mode allows it
-  - sequential modes (like CBC and similar dependency-chained paths) cannot be parallelized the same way
-  - many AEAD modes still get strong speedups from parallelized encryption path, even when authentication path is sequential (GCM was just one example; same idea applies to SIV / XSalsa20-Poly1305 / others)
+Some functionality is intentionally omitted from `@awasm/noble`; use `@noble/hashes` or `@noble/ciphers` for:
+
+- Hashes: `blake1` (`blake224`, `blake256`, `blake384`, `blake512`), `cshake`, `kmac`, `tuplehash`, `parallelhash`, `keccakprg`.
+- Ciphers, MACs & PRGs: `aeskw`, `aeskwp`, `ff1`, `chacha8`, `chacha12`, `chacha20orig`, `salsa20`, `xsalsa20`, `secretbox` alias, standalone `cmac`/`ghash`/`polyval`/`poly1305`, `rngAesCtrDrbg128`/`256`, `rngChacha8`/`20`.
+
+Behavioral notes:
+
+- Option objects inspect own properties only (inherited `Object.prototype` properties are ignored).
+- Internal hash state export/import helpers (`exportState`, `cleanState`, `prefixState`) are not exposed.
+- `turboshake128`/`turboshake256`/`kt128`/`kt256` enforce RFC 9861 `dkLen >= 1` (and `D` in `0x01..0x7f` for TurboSHAKE); `blake2s`/`blake2b` fix `dkLen` at `create({ dkLen })` time.
+- Raw xor stream ciphers (`chacha20`/`xchacha20`) use the same object API as other ciphers: `cipher(key, nonce).encrypt/decrypt` (matching `ctr` instead of separate xor-stream functions).
+- `ofb` is available in `@awasm/noble` and is not present in `@noble/ciphers` exports.
+- Ciphers do not expose a hash-like `.parallel(...)` API; instead, `wasm_threads` uses internal block batching/threading where the mode allows it (sequential modes like `cbc` cannot parallelize one message, while AEAD modes still accelerate their parallelizable encryption/authentication paths).
 
 ### Deno and Web Workers
 
@@ -472,82 +490,90 @@ WP.stop();
 
 ## Speed
 
-> `npm run bench`
+> `npm run benchmark`
 
 Benchmarks measured on Apple M5.
 
-Prefer `.chunks()` for multiple <1mb inputs. Prefer streaming api `.update()` for >=1mb inputs.
+Prefer `.chunks()` for multiple <1mb inputs; prefer streaming `.create().update()` or `.stream()` for >=1mb inputs.
+KangarooTwelve (`kt128` / `kt256`) also parallelizes single large inputs across SIMD and worker threads like BLAKE3.
 
 Online benchmark (BLAKE3 checksum calculator) is available on [the demo website hosted on Vercel](https://b3sum.vercel.app).
 
 ### wasm_threads
 
 ```
-sha256 x 9.0 gib/sec
-sha512 x 10.4 gib/sec
-sha3_256 x 8.5 gib/sec
+sha256 x 10 gib/sec
+sha512 x 10.8 gib/sec
+sha3_256 x 8.6 gib/sec
 sha3_512 x 4.8 gib/sec
-blake2b x 15.7 gib/sec
-blake2s x 10.8 gib/sec
-blake3 128x1mb x 14.5 gib/sec
-blake3 1x1gb x 11.1 gib/sec
-ripemd160 x 8.3 gib/sec
-md5 x 10.9 gib/sec
-sha1 x 10.4 gib/sec
+turboshake128 x 17.2 gib/sec
+blake2b x 16 gib/sec
+blake2s x 11.5 gib/sec
+blake3 128x1mb x 16.6 gib/sec
+blake3 1x1gb x 11.3 gib/sec
+kt128 128x1mb x 13.2 gib/sec
+kt128 1x1gb x 16.6 gib/sec
+ripemd160 x 8.62 gib/sec
+md5 x 11.6 gib/sec
+sha1 x 11.1 gib/sec
 # ciphers, input: 10mb, +threads
-chacha20poly1305 x 5.5 gib/sec
-aes-gcm-256 x 2.7 gib/sec
-aes-gcm-siv-256 x 1.8 gib/sec
-chacha20 x 8.0 gib/sec
-aes-ecb-256 x 3.1 gib/sec
-aes-cbc-256 x 299 mib/sec
-aes-ctr-256 x 4.1 gib/sec
+chacha20poly1305 x 5.07 gib/sec
+aes-gcm-256 x 2.56 gib/sec
+aes-gcm-siv-256 x 1.76 gib/sec
+chacha20 x 7.17 gib/sec
+aes-ecb-256 x 3.09 gib/sec
+aes-cbc-256 x 303 mib/sec
+aes-ctr-256 x 4.01 gib/sec
 ```
 
 ### wasm (no threads)
 
 ```
 # Hashes 32b
-sha256 155 ns
-sha512 214 ns
-sha3_256 237 ns
-sha3_512 257 ns
-blake2b 167 ns
-blake2s 123 ns
-blake3 112 ns
-ripemd160 140 ns
-md5 112 ns
-sha1 98 ns
+sha256 146 ns
+sha512 201 ns
+sha3_256 233 ns
+sha3_512 247 ns
+turboshake128 148 ns
+kt128 129 ns
+blake2b 158 ns
+blake2s 118 ns
+blake3 107 ns
+ripemd160 135 ns
+md5 104 ns
+sha1 95 ns
 
 # Hashes 1mb
-sha256 x 602 mib/sec
-sha512 x 896 mib/sec
-sha3_256 x 705 mib/sec
-sha3_512 x 369 mib/sec
-blake2b x 1.25 gib/sec
-blake2s x 879 mib/sec
-blake3 x 1.64 gib/sec
-ripemd160 x 611 mib/sec
-md5 x 766 mib/sec
-sha1 x 1.16 gib/sec
+sha256 x 654 mib/sec
+sha512 x 967 mib/sec
+sha3_256 x 760 mib/sec
+sha3_512 x 408 mib/sec
+turboshake128 x 1.63 gib/sec
+kt128 x 1.85 gib/sec
+blake2b x 1.39 gib/sec
+blake2s x 973 mib/sec
+blake3 x 1.84 gib/sec
+ripemd160 x 678 mib/sec
+md5 x 837 mib/sec
+sha1 x 1.28 gib/sec
 
 # Ciphers 32b
-chacha20poly1305 575 ns
-aes-gcm-256 748 ns
-aes-gcm-siv-256 1235 ns
-chacha20 383 ns
-aes-ecb-256 448 ns
-aes-cbc-256 459 ns
-aes-ctr-256 406 ns
+chacha20poly1305 504 ns
+aes-gcm-256 667 ns
+aes-gcm-siv-256 1088 ns
+chacha20 352 ns
+aes-ecb-256 420 ns
+aes-cbc-256 452 ns
+aes-ctr-256 365 ns
 
 # Ciphers 10mb
-chacha20poly1305 x 1.09 gib/sec
-aes-gcm-256 x 321 mib/sec
-aes-gcm-siv-256 x 304 mib/sec
-chacha20 x 1.4 gib/sec
-aes-ecb-256 x 270 mib/sec
-aes-cbc-256 x 255 mib/sec
-aes-ctr-256 x 421 mib/sec
+chacha20poly1305 x 1.19 gib/sec
+aes-gcm-256 x 348 mib/sec
+aes-gcm-siv-256 x 341 mib/sec
+chacha20 x 1.67 gib/sec
+aes-ecb-256 x 323 mib/sec
+aes-cbc-256 x 314 mib/sec
+aes-ctr-256 x 483 mib/sec
 ```
 
 ## License

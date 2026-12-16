@@ -39,7 +39,7 @@ async function main_threads() {
   await WP.waitOnline();
 
   // prettier-ignore
-  const hashes = ['sha256', 'sha512', 'sha3_256', 'sha3_512', 'blake2b', 'blake2s'];
+  const hashes = ['sha256', 'sha512', 'sha3_256', 'sha3_512', 'turboshake128', 'blake2b', 'blake2s'];
   const { chacha20poly1305, gcm, gcmsiv, chacha20, ecb, cbc, ctr } = libs;
   // prettier-ignore
   const key = rbuf(32), n12 = rbuf(12), n16 = rbuf(16), n24 = rbuf(24);
@@ -74,6 +74,12 @@ async function main_threads() {
   const b3buf = [BUFFERS['1gb']];
   verifyHash('blake3 1x1gb', libs.blake3, b3buf);
   await bench('blake3 1x1gb', () => libs.blake3.parallel(b3buf), {
+    bytes: b3buf[0].byteLength,
+  });
+  verifyHash(`kt128 ${CHUNKS}x1mb`, libs.kt128, chunks);
+  await bench(`kt128 ${CHUNKS}x1mb`, () => libs.kt128.parallel(chunks), opts);
+  verifyHash('kt128 1x1gb', libs.kt128, b3buf);
+  await bench('kt128 1x1gb', () => libs.kt128.parallel(b3buf), {
     bytes: b3buf[0].byteLength,
   });
   const hashes2 = ['ripemd160', 'md5', 'sha1'];
