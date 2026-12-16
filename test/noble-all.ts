@@ -4,6 +4,7 @@ import * as nobleBlake3 from '@noble/hashes/blake3.js';
 import * as nobleLegacy from '@noble/hashes/legacy.js';
 import * as nobleSha2 from '@noble/hashes/sha2.js';
 import * as nobleSha3 from '@noble/hashes/sha3.js';
+import * as nobleSha3Addons from '@noble/hashes/sha3-addons.js';
 // Ciphers
 import * as nobleAes from '@noble/ciphers/aes.js';
 import * as nobleChacha from '@noble/ciphers/chacha.js';
@@ -48,6 +49,10 @@ export const NOBLE = {
   shake256: nobleSha3.shake256,
   shake128_32: nobleSha3.shake128_32,
   shake256_64: nobleSha3.shake256_64,
+  turboshake128: nobleSha3Addons.turboshake128,
+  turboshake256: nobleSha3Addons.turboshake256,
+  kt128: nobleSha3Addons.kt128,
+  kt256: nobleSha3Addons.kt256,
   // Ciphers/ARX
   xsalsa20poly1305: nobleSalsa.xsalsa20poly1305,
   chacha20: xorCipher(nobleChacha.chacha20),

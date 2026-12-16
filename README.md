@@ -40,7 +40,8 @@ import { md5, ripemd160, sha1 } from '@awasm/noble';
 import { blake2b, blake2s, blake3 } from '@awasm/noble';
 import { keccak_224, keccak_256, keccak_384, keccak_512,
   sha3_224, sha3_256, sha3_384, sha3_512,
-  shake128, shake128_32, shake256, shake256_64 } from '@awasm/noble';
+  shake128, shake128_32, shake256, shake256_64,
+  turboshake128, turboshake256, kt128, kt256 } from '@awasm/noble';
 import { argon2d, argon2i, argon2id, scrypt } from '@awasm/noble';
 import { pbkdf2 } from '@awasm/noble/kdf.js';
 import { hmac } from '@awasm/noble/hmac.js';
@@ -443,7 +444,7 @@ Contribution is easy!
 
 Async methods are named as `hash.async`, not `hashAsync`.
 Some functionality is not available in awasm-noble. Use noble packages for:
-keccakprg, rngAesCtr, rngChacha, kmac, cshake, turboshake, kt128, ff1, blake1,
+keccakprg, rngAesCtr, rngChacha, kmac, cshake, ff1, blake1,
 aeskw, aeskwp, chacha8, chacha12, chacha20orig, salsa20, xsalsa20, secretbox, cmac, ghash, polyval, poly1305.
 
 - raw xor stream ciphers (chacha20/xchacha20) use same object API as other ciphers: `cipher(key, nonce).encrypt/decrypt`.

@@ -19,13 +19,23 @@ import {
   genChachaAead,
   genSalsaAead,
 } from './ciphers.ts';
-import { genBlake2, genBlake3, genKeccak, genMd5, genRipemd, genSha1, genSha2 } from './hashes.ts';
+import {
+  genBlake2,
+  genBlake3,
+  genKeccak,
+  genKT,
+  genMd5,
+  genRipemd,
+  genSha1,
+  genSha2,
+} from './hashes.ts';
 import { genArgon2, genScrypt } from './kdf.ts';
 
 // Keep the generator registry obviously pure.
 // That lets runtime tree-shaking drop unrelated module builders.
 export const GENERATORS = /* @__PURE__ */ Object.freeze({
   genKeccak,
+  genKT,
   genSha1,
   genSha2,
   genRipemd,
@@ -61,6 +71,7 @@ export {
   genChacha,
   genChachaAead,
   genKeccak,
+  genKT,
   genMd5,
   genRipemd,
   genSalsaAead,
@@ -85,6 +96,24 @@ export const keccak24 = {
   opts: { rounds: 24 },
   compilerOpts: {},
 } satisfies ModuleSpec<'genKeccak'>;
+export const keccak12 = {
+  fn: 'genKeccak',
+  type: 'u64',
+  opts: { rounds: 12 },
+  compilerOpts: {},
+} satisfies ModuleSpec<'genKeccak'>;
+export const kt128 = {
+  fn: 'genKT',
+  type: 'u64',
+  opts: { rate: 168, cvLen: 32 },
+  compilerOpts: {},
+} satisfies ModuleSpec<'genKT'>;
+export const kt256 = {
+  fn: 'genKT',
+  type: 'u64',
+  opts: { rate: 136, cvLen: 64 },
+  compilerOpts: {},
+} satisfies ModuleSpec<'genKT'>;
 export const sha256 = {
   fn: 'genSha2',
   type: 'u32',
@@ -229,6 +258,9 @@ export const aes_siv = {
 } satisfies ModuleSpec<'genAesSiv'>;
 export const MODULES = /* @__PURE__ */ Object.freeze({
   keccak24,
+  keccak12,
+  kt128,
+  kt256,
   sha256,
   sha512,
   sha1,

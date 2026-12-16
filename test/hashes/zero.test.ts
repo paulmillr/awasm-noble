@@ -114,6 +114,9 @@ if (!process.env.NO_THREADS) {
       'sha256',
       'sha512',
       'sha3_256',
+      'turboshake128',
+      'kt128',
+      'kt256',
       'blake2b',
       'blake2s',
       'blake3',
@@ -145,6 +148,10 @@ if (!process.env.NO_THREADS) {
         const batch = Array.from({ length: n }, (_, i) => big.subarray(i * 17, i * 17 + sz));
         fn.parallel(batch);
         check(`${name}_wasm_threads(n=${n},sz=${sz})`);
+      }
+      if (name === 'kt128' || name === 'kt256') {
+        fn(big);
+        check(`${name}_wasm_threads(single,sz=${big.length})`);
       }
     }
   });

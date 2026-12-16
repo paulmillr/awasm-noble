@@ -13,11 +13,51 @@ import { abytes, anumber, u32, u8 } from './utils.ts';
 
 // Lazy-init Keccak round constants once per module instance (avoid JS->WASM crossing per hash).
 const keccakInited = /* @__PURE__ */ new WeakSet<object>();
-const initKeccak = (_batchPos: number, _maxBlocks: number, mod: TYPES.KECCAK24) => {
+const initKeccak = (_batchPos: number, _maxBlocks: number, mod: { initKeccak(): void }) => {
   if (!keccakInited.has(mod)) {
     mod.initKeccak();
     keccakInited.add(mod);
   }
+};
+
+/**
+ * TurboSHAKE options (RFC 9861 §2).
+ * `D` is the domain separation byte in `0x01..0x7f` (default `0x1f`).
+ */
+export type TurboshakeOpts = {
+  /** Requested output length in bytes (must be >= 1). */
+  dkLen?: number;
+  /** Optional domain separation byte in `0x01..0x7f` (default `0x1f`). */
+  D?: number;
+};
+
+function turboshakeInit(
+  _batchPos: number,
+  _maxBlocks: number,
+  mod: { initKeccak(): void },
+  _hash: unknown,
+  opts: TurboshakeOpts = EMPTY_HASH_OPTS
+) {
+  initKeccak(0, 0, mod);
+  if (opts === EMPTY_HASH_OPTS) return;
+  const D = Object.hasOwn(opts, 'D') ? opts.D : undefined;
+  if (D !== undefined) {
+    anumber(D, 'D');
+    if (D < 0x01 || D > 0x7f)
+      throw new RangeError('"D" (domain separation byte) must be 0x01..0x7f, got: ' + D);
+    return { suffix: D };
+  }
+  return undefined;
+}
+
+/**
+ * KangarooTwelve (KT128 / KT256) options (RFC 9861 §3).
+ */
+export type KangarooOpts = {
+  /** Requested output length in bytes (must be >= 1). */
+  dkLen?: number;
+  /** Optional personalization (customization) string mixed into the sponge input. */
+  personalization?: Uint8Array;
 };
 
 // Precomputed default unkeyed BLAKE2s-256 / BLAKE2b-512 initial states (IV ^ param0).
@@ -156,6 +196,52 @@ export const shake256_64: HashDef<TYPES.KECCAK24> = /* @__PURE__ */ Object.freez
   canXOF: true,
   oid: /* @__PURE__ */ oidNist(0x0c),
   init: initKeccak,
+});
+// RFC 9861 §2: TurboSHAKE128 / TurboSHAKE256 use 12-round Keccak-p[1600, 12] with default D = 0x1f.
+export const turboshake128: HashDef<TYPES.KECCAK12, TurboshakeOpts> = /* @__PURE__ */ Object.freeze(
+  {
+    suffix: 0x1f,
+    blockLen: 168,
+    outputLen: 32,
+    outputBlockLen: 168,
+    shortMaxLen: 166,
+    minDkLen: 1,
+    canXOF: true,
+    init: turboshakeInit,
+  }
+);
+export const turboshake256: HashDef<TYPES.KECCAK12, TurboshakeOpts> = /* @__PURE__ */ Object.freeze(
+  {
+    suffix: 0x1f,
+    blockLen: 136,
+    outputLen: 64,
+    outputBlockLen: 136,
+    shortMaxLen: 134,
+    minDkLen: 1,
+    canXOF: true,
+    init: turboshakeInit,
+  }
+);
+// RFC 9861 §3: KangarooTwelve (KT128 / KT256) tree-hashing mode over TurboSHAKE with 8 KiB leaves.
+export const kt128: HashDef<TYPES.KT128, KangarooOpts> = /* @__PURE__ */ Object.freeze({
+  kt: true,
+  blockLen: 168,
+  outputLen: 32,
+  outputBlockLen: 168,
+  shortMaxLen: 166,
+  minDkLen: 1,
+  treeParallel: true,
+  canXOF: true,
+});
+export const kt256: HashDef<TYPES.KT256, KangarooOpts> = /* @__PURE__ */ Object.freeze({
+  kt: true,
+  blockLen: 136,
+  outputLen: 64,
+  outputBlockLen: 136,
+  shortMaxLen: 134,
+  minDkLen: 1,
+  treeParallel: true,
+  canXOF: true,
 });
 export const sha256: HashDef<TYPES.SHA256> = /* @__PURE__ */ Object.freeze({
   blockLen: 64,
@@ -442,6 +528,8 @@ const defs = {
   sha3_224, sha3_256, sha3_384, sha3_512, // sha3
   keccak_224, keccak_256, keccak_384, keccak_512, // keccak
   shake128, shake256, shake128_32, shake256_64, // shake
+  turboshake128, turboshake256, // turboshake
+  kt128, kt256, // kangarootwelve
   sha224, sha256, sha384, sha512, sha512_224, sha512_256, // sha2
   sha1, ripemd160, md5, // legacy
   blake2s, blake2b, blake3, // blake
@@ -464,6 +552,12 @@ const MOD_OF = {
   shake256: 'keccak24',
   shake128_32: 'keccak24',
   shake256_64: 'keccak24',
+  // turboshake
+  turboshake128: 'keccak12',
+  turboshake256: 'keccak12',
+  // kangarootwelve
+  kt128: 'kt128',
+  kt256: 'kt256',
   // sha2
   sha224: 'sha256',
   sha256: 'sha256',

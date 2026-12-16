@@ -647,8 +647,11 @@ function keccakFn<T extends UnsignedType>(
 ) {
   const { u32 } = f.types;
   const T = f.getTypeGeneric<UnsignedType, T>(type, lanes);
+  const useAndnot = lanes > 1;
   const A = [...S];
-  for (const idx of KECCAK_COMP_LANES) A[idx] = T.not(A[idx]);
+  if (!useAndnot) {
+    for (const idx of KECCAK_COMP_LANES) A[idx] = T.not(A[idx]);
+  }
   // Initial column parities C[0..4]; subsequent rounds accumulate next C[0..4] inline during Chi.
   const C0 = [0, 1, 2, 3, 4].map((x) => T.xor(A[x], A[x + 5], A[x + 10], A[x + 15], A[x + 20]));
   const oneRound = (
@@ -665,6 +668,26 @@ function keccakFn<T extends UnsignedType>(
     };
     const N = new Array(25);
     const nextC = new Array(5);
+
+    if (useAndnot) {
+      // WASM SIMD128 has native 1-op v128.andnot (a & ~b), so standard Chi needs 0 NOTs and 0 entry/exit inversions.
+      for (let y = 0; y < 5; y++) {
+        const base = y * 5;
+        const e0 = lane(base),
+          e1 = lane(base + 1),
+          e2 = lane(base + 2),
+          e3 = lane(base + 3),
+          e4 = lane(base + 4);
+        N[base] = y === 0 ? T.xor(e0, T.andnot(e2, e1), rc) : T.xor(e0, T.andnot(e2, e1));
+        N[base + 1] = T.xor(e1, T.andnot(e3, e2));
+        N[base + 2] = T.xor(e2, T.andnot(e4, e3));
+        N[base + 3] = T.xor(e3, T.andnot(e0, e4));
+        N[base + 4] = T.xor(e4, T.andnot(e1, e0));
+        if (y === 0) for (let x = 0; x < 5; x++) nextC[x] = N[x];
+        else for (let x = 0; x < 5; x++) nextC[x] = T.xor(nextC[x], N[base + x]);
+      }
+      return [N, nextC];
+    }
 
     // Plane 0 (y=0): 1 NOT (~e2 shared by lanes 1 and 2)
     {
@@ -742,7 +765,9 @@ function keccakFn<T extends UnsignedType>(
   const [out] = f.doN1([A, C0], u32.const(rounds), (r, S, C) =>
     oneRound(S, C, T.fromN('u64', f.memory.rc[r].get()))
   );
-  for (const idx of KECCAK_COMP_LANES) out[idx] = T.not(out[idx]);
+  if (!useAndnot) {
+    for (const idx of KECCAK_COMP_LANES) out[idx] = T.not(out[idx]);
+  }
   return [out];
 }
 
@@ -779,10 +804,10 @@ export function genKeccak<T extends UnsignedType>(
   opts: { rounds: number; chunks?: number }
 ) {
   const { rounds, chunks: bufChunks = CHUNKS } = opts;
-  // separate function for 12 rounds?
+  const rcSlice = constants.SHA3_IOTA.slice(constants.SHA3_IOTA.length - rounds);
   const memType = toGeneric<UnsignedType, T>(type);
-  const mod = new Module('keccakF24')
-    .mem('rc', array('u64', {}, 24))
+  const mod = new Module(`keccakF${rounds}`)
+    .mem('rc', array('u64', {}, rounds))
     .batchMem(
       'state',
       struct({
@@ -794,10 +819,9 @@ export function genKeccak<T extends UnsignedType>(
     .mem('buffer', array(memType, {}, bufChunks * 25))
     .fn('initKeccak', [], 'void', (f) => {
       const { u64 } = f.types;
-      // Lazy-init rc once per module instance (SHA3_IOTA[0] === 1n !== 0n; reset does not clear rc).
+      // Lazy-init rc once per module instance (rcSlice[0] !== 0n; reset does not clear rc).
       f.ifElse(u64.eqz(f.memory.rc[0].get()), [], () => {
-        for (let i = 0; i < constants.SHA3_IOTA.length; i++)
-          f.memory.rc[i].set(u64.const(constants.SHA3_IOTA[i]));
+        for (let i = 0; i < rcSlice.length; i++) f.memory.rc[i].set(u64.const(rcSlice[i]));
       });
     })
     // Share a single scalar Keccak-f and a single SIMD Keccak-f across processBlocks, processOutBlocks, and digestShort.
@@ -2763,5 +2787,343 @@ export function genBlake3(_type: TypeName, opts: { chunks?: number } = {}) {
         .reshape(bufChunks * 2, 8)[0]
         .set(V.slice(0, 8).map((v, i) => T.xor(v, V[8 + i])));
     });
+  return mod;
+}
+
+const KT_CHUNK_LEN = 8192;
+const KT_CHUNK_LANES = KT_CHUNK_LEN / 8; // 1024 u64 lanes per 8 KiB chunk
+const KT_ROUNDS = 12;
+const KT_PAD_MSB = /* @__PURE__ */ BigInt('0x8000000000000000');
+const KT_LEAF_SEP = /* @__PURE__ */ BigInt(0x0b);
+
+export function genKT(
+  _type: 'u64',
+  opts: { rate: number; cvLen: number; leaves?: number; chunks?: number }
+) {
+  const { rate, cvLen } = opts;
+  const maxLeaves =
+    opts.leaves ?? (opts.chunks ? Math.max(4, Math.floor(opts.chunks / 128) * 2) : 1280);
+  if (maxLeaves < 2 || maxLeaves % 2 !== 0)
+    throw new RangeError(`kt leaves must be an even integer >= 2, got ${maxLeaves}`);
+  if (rate % 8 !== 0 || cvLen % 8 !== 0)
+    throw new RangeError(`kt rate/cvLen must be multiples of 8, got ${rate}/${cvLen}`);
+  const rateLanes = rate / 8;
+  const cvLanes = cvLen / 8;
+  const fullBlocks = Math.floor(KT_CHUNK_LEN / rate); // 48 (KT128) or 60 (KT256)
+  const remLanes = (KT_CHUNK_LEN - fullBlocks * rate) / 8; // 16 (KT128) or 4 (KT256)
+  const sepLane = remLanes;
+  const padLane = rateLanes - 1;
+  const rcSlice = constants.SHA3_IOTA.slice(constants.SHA3_IOTA.length - KT_ROUNDS);
+  const mod = new Module(`kt_${rate}`)
+    .mem('rc', array('u64', {}, KT_ROUNDS))
+    .batchMem(
+      'state',
+      struct({
+        bytePos: 'u32',
+        state: array('u64', {}, 25),
+      })
+    )
+    .mem(
+      'leaf',
+      struct({
+        bytePos: 'u32',
+        state: array('u64', {}, 25),
+      })
+    )
+    .mem('buffer', array('u64', {}, maxLeaves, KT_CHUNK_LANES)) // maxLeaves * 8 KiB (default 10 MiB)
+    .mem('cvBuffer', array('u64', {}, maxLeaves, cvLanes))
+    .fn('initKeccak', [], 'void', (f) => {
+      const { u64 } = f.types;
+      f.ifElse(u64.eqz(f.memory.rc[0].get()), [], () => {
+        for (let i = 0; i < rcSlice.length; i++) f.memory.rc[i].set(u64.const(rcSlice[i]));
+      });
+    })
+    .fn('_keccakF1', ['u32'], 'void', (f, pos) => {
+      const st = f.memory.state[pos].state;
+      const [out] = keccakFn(f, 'u64', st.get() as any, KT_ROUNDS, 1);
+      st.set(out as any);
+    })
+    .fn('_keccakFLeaf', [], 'void', (f) => {
+      const st = f.memory.leaf.state;
+      const [out] = keccakFn(f, 'u64', st.get() as any, KT_ROUNDS, 1);
+      st.set(out as any);
+    })
+    // Register-resident 8 KiB leaf kernel: keeps all 25 u64x2 lanes in locals across all 49/61 permutations.
+    .batchFn(
+      'processLeaves',
+      { lanes: getLanes('u64'), perThread: 4, split: true },
+      ['u32'],
+      (f, lanes, batchPos, _perBatch, leafBufOff) => {
+        const { u32 } = f.types;
+        const T = f.getTypeGeneric<'u64', 'u64'>('u64', lanes);
+        const leafIdx = u32.add(leafBufOff, batchPos);
+        const leaves = f.memory.buffer.lanes(lanes)[leafIdx];
+        let S: Val<any, 'u64'>[] = new Array(25).fill(T.const(_0n));
+        [S] = f.doN1([S, u32.const(0)], u32.const(fullBlocks), (_b, S, off) => {
+          for (let i = 0; i < rateLanes; i++) {
+            S[i] = T.xor(S[i], readMSG(f, leaves[u32.add(off, u32.const(i))], false));
+          }
+          const [nextS] = keccakFn(f, 'u64', S, KT_ROUNDS, lanes);
+          return [nextS, u32.add(off, u32.const(rateLanes))];
+        });
+        const remBase = fullBlocks * rateLanes;
+        for (let i = 0; i < remLanes; i++) {
+          S[i] = T.xor(S[i], readMSG(f, leaves[remBase + i], false));
+        }
+        // Single bulk memory.fill while the 8/16 KiB leaf pair is still hot in L1d.
+        f.memory.buffer
+          .as8()
+          .range(u32.shl(leafIdx, 13), u32.const(lanes * KT_CHUNK_LEN))
+          .zero();
+        S[sepLane] = T.xor(S[sepLane], T.const(KT_LEAF_SEP));
+        S[padLane] = T.xor(S[padLane], T.const(KT_PAD_MSB));
+        [S] = keccakFn(f, 'u64', S, KT_ROUNDS, lanes);
+        f.memory.cvBuffer.lanes(lanes)[leafIdx].set(S.slice(0, cvLanes));
+      }
+    )
+    // Absorb arbitrary byte slice buffer[bufOffBytes .. bufOffBytes+len) into state[pos], wiping buffer on read.
+    .fn('absorbPartial', ['u32', 'u32', 'u32'], 'void', (f, pos, bufOffBytes, len) => {
+      const { u32, u64 } = f.types;
+      const st = f.memory.state[pos];
+      const st8 = st.state.as8();
+      const buf8 = f.memory.buffer.as8();
+      let bPos = st.bytePos.get();
+      let off = bufOffBytes;
+      let rem = len;
+      // 1. Align bPos to 0 if non-zero.
+      [bPos, off, rem] = f.ifElse(
+        u32.and(u32.ne(bPos, u32.const(0)), u32.ne(rem, u32.const(0))),
+        [bPos, off, rem],
+        (bPos, off, rem) => {
+          const take = u32.min(rem, u32.sub(u32.const(rate), bPos));
+          f.doN([], take, (i) => {
+            const bi = u32.add(off, i);
+            const byte = buf8[bi].get();
+            buf8[bi].set(u32.const(0));
+            st8[u32.add(bPos, i)].mut.xor(byte);
+            return [];
+          });
+          bPos = u32.add(bPos, take);
+          off = u32.add(off, take);
+          rem = u32.sub(rem, take);
+          [bPos] = f.ifElse(u32.eq(bPos, u32.const(rate)), [bPos], (_bPos) => {
+            f.functions._keccakF1.call(pos);
+            return [u32.const(0)];
+          });
+          return [bPos, off, rem];
+        }
+      );
+      // 2. Full rate-byte blocks in locals (bPos === 0).
+      const full = u32.div(rem, u32.const(rate));
+      [off, rem] = f.ifElse(u32.ne(full, u32.const(0)), [off, rem], (off, rem) => {
+        let S = st.state.get();
+        [S, off] = f.doN1([S, off], full, (_b, S, off) => {
+          for (let i = 0; i < rateLanes; i++) {
+            const p = u32.add(off, u32.const(i * 8));
+            const w = buf8[p].read('u64');
+            buf8[p].write('u64', u64.const(_0n));
+            S[i] = u64.xor(S[i], w);
+          }
+          const [nextS] = keccakFn(f, 'u64', S as any, KT_ROUNDS, 1);
+          return [nextS as any, u32.add(off, u32.const(rate))];
+        });
+        st.state.set(S);
+        return [off, u32.sub(rem, u32.mul(full, u32.const(rate)))];
+      });
+      // 3. Remaining tail (< rate bytes).
+      [bPos] = f.ifElse(u32.ne(rem, u32.const(0)), [bPos], (bPos) => {
+        f.doN([], rem, (i) => {
+          const bi = u32.add(off, i);
+          const byte = buf8[bi].get();
+          buf8[bi].set(u32.const(0));
+          st8[u32.add(bPos, i)].mut.xor(byte);
+          return [];
+        });
+        return [u32.add(bPos, rem)];
+      });
+      st.bytePos.set(bPos);
+    })
+    // Absorb cvCount CVs from cvBuffer[cvOff .. cvOff+cvCount) into state[pos] (bytePos is always 8-byte aligned).
+    .fn('absorbCVs', ['u32', 'u32', 'u32'], 'void', (f, pos, cvOff, cvCount) => {
+      const { u32 } = f.types;
+      const st = f.memory.state[pos];
+      let lanePos = u32.shr(st.bytePos.get(), 3);
+      [lanePos] = f.doN([lanePos], cvCount, (c, lanePos) => {
+        const cv = readMSG(f, f.memory.cvBuffer[u32.add(cvOff, c)]);
+        for (let k = 0; k < cvLanes; k++) {
+          st.state[lanePos].mut.xor(cv[k]);
+          lanePos = u32.add(lanePos, u32.const(1));
+          [lanePos] = f.ifElse(u32.eq(lanePos, u32.const(rateLanes)), [lanePos], (_lanePos) => {
+            f.functions._keccakF1.call(pos);
+            return [u32.const(0)];
+          });
+        }
+        return [lanePos];
+      });
+      st.bytePos.set(u32.shl(lanePos, 3));
+    })
+    .fn('finalizeSponge', ['u32', 'u32'], 'void', (f, pos, suffix) => {
+      const { u32 } = f.types;
+      const st = f.memory.state[pos];
+      const st8 = st.state.as8();
+      st8[st.bytePos.get()].mut.xor(suffix);
+      st8[rate - 1].mut.xor(u32.const(0x80));
+      f.functions._keccakF1.call(pos);
+      st.bytePos.set(u32.const(0));
+    })
+    // Absorb arbitrary byte slice buffer[bufOffBytes .. bufOffBytes+len) into leaf state, wiping buffer on read.
+    .fn('absorbLeaf', ['u32', 'u32'], 'void', (f, bufOffBytes, len) => {
+      const { u32, u64 } = f.types;
+      const st = f.memory.leaf;
+      const st8 = st.state.as8();
+      const buf8 = f.memory.buffer.as8();
+      let bPos = st.bytePos.get();
+      let off = bufOffBytes;
+      let rem = len;
+      [bPos, off, rem] = f.ifElse(
+        u32.and(u32.ne(bPos, u32.const(0)), u32.ne(rem, u32.const(0))),
+        [bPos, off, rem],
+        (bPos, off, rem) => {
+          const take = u32.min(rem, u32.sub(u32.const(rate), bPos));
+          f.doN([], take, (i) => {
+            const bi = u32.add(off, i);
+            const byte = buf8[bi].get();
+            buf8[bi].set(u32.const(0));
+            st8[u32.add(bPos, i)].mut.xor(byte);
+            return [];
+          });
+          bPos = u32.add(bPos, take);
+          off = u32.add(off, take);
+          rem = u32.sub(rem, take);
+          [bPos] = f.ifElse(u32.eq(bPos, u32.const(rate)), [bPos], (_bPos) => {
+            f.functions._keccakFLeaf.call();
+            return [u32.const(0)];
+          });
+          return [bPos, off, rem];
+        }
+      );
+      const full = u32.div(rem, u32.const(rate));
+      [off, rem] = f.ifElse(u32.ne(full, u32.const(0)), [off, rem], (off, rem) => {
+        let S = st.state.get();
+        [S, off] = f.doN1([S, off], full, (_b, S, off) => {
+          for (let i = 0; i < rateLanes; i++) {
+            const p = u32.add(off, u32.const(i * 8));
+            const w = buf8[p].read('u64');
+            buf8[p].write('u64', u64.const(_0n));
+            S[i] = u64.xor(S[i], w);
+          }
+          const [nextS] = keccakFn(f, 'u64', S as any, KT_ROUNDS, 1);
+          return [nextS as any, u32.add(off, u32.const(rate))];
+        });
+        st.state.set(S);
+        return [off, u32.sub(rem, u32.mul(full, u32.const(rate)))];
+      });
+      [bPos] = f.ifElse(u32.ne(rem, u32.const(0)), [bPos], (bPos) => {
+        f.doN([], rem, (i) => {
+          const bi = u32.add(off, i);
+          const byte = buf8[bi].get();
+          buf8[bi].set(u32.const(0));
+          st8[u32.add(bPos, i)].mut.xor(byte);
+          return [];
+        });
+        return [u32.add(bPos, rem)];
+      });
+      st.bytePos.set(bPos);
+    })
+    // Finalize the partial leaf state, absorb its CV directly into state[finalPos], and wipe leaf state.
+    .fn('flushLeaf', ['u32'], 'void', (f, finalPos) => {
+      const { u32 } = f.types;
+      const leafSt = f.memory.leaf;
+      const st8 = leafSt.state.as8();
+      st8[leafSt.bytePos.get()].mut.xor(u32.const(0x0b));
+      st8[rate - 1].mut.xor(u32.const(0x80));
+      f.functions._keccakFLeaf.call();
+      const cv = leafSt.state.get().slice(0, cvLanes);
+      leafSt.as8().zero();
+      const st = f.memory.state[finalPos];
+      let lanePos = u32.shr(st.bytePos.get(), 3);
+      for (let k = 0; k < cvLanes; k++) {
+        st.state[lanePos].mut.xor(cv[k]);
+        lanePos = u32.add(lanePos, u32.const(1));
+        [lanePos] = f.ifElse(u32.eq(lanePos, u32.const(rateLanes)), [lanePos], (_lp) => {
+          f.functions._keccakF1.call(finalPos);
+          return [u32.const(0)];
+        });
+      }
+      st.bytePos.set(u32.shl(lanePos, 3));
+    })
+    // Squeeze `blocks` rate-byte blocks from state[pos] into buffer starting at u64 index `bufOffU64`.
+    .fn(
+      'squeezeBlocks',
+      ['u32', 'u32', 'u32', 'u32'],
+      'void',
+      (f, pos, bufOffU64, blocks, isLast) => {
+        const { u32 } = f.types;
+        const st = f.memory.state[pos].state;
+        const buf64 = f.memory.buffer.reshape(maxLeaves * KT_CHUNK_LANES);
+        f.doN1([bufOffU64], blocks, (cnt, base) => {
+          const S = st.get();
+          for (let i = 0; i < rateLanes; i++) buf64[u32.add(base, u32.const(i))].set(S[i]);
+          const more = u32.lt(u32.add(cnt, u32.const(1)), blocks);
+          f.ifElse(u32.or(u32.eqz(isLast), more), [], () => {
+            f.functions._keccakF1.call(pos);
+          });
+          return [u32.add(base, u32.const(rateLanes))];
+        });
+      }
+    )
+    // Parallel SingleNode (|S| <= 8192) hashing across many equal-length messages (u64x2 SIMD + threads).
+    .batchFn(
+      'processParallelSmall',
+      { lanes: getLanes('u64'), perThread: 64 },
+      ['u32'],
+      (f, lanes, batchPos, perBatch, strideBlocks) => {
+        const T = f.getTypeGeneric<'u64', 'u64'>('u64', lanes);
+        const buf = f.memory.buffer.reshape(batchPos, strideBlocks, rateLanes).lanes(lanes)[
+          batchPos
+        ];
+        let S: Val<any, 'u64'>[] = new Array(25).fill(T.const(_0n));
+        [S] = f.doN1([S], perBatch, (b, S) => {
+          for (let i = 0; i < rateLanes; i++) {
+            S[i] = T.xor(S[i], readMSG(f, buf[b][i]));
+          }
+          return keccakFn(f, 'u64', S, KT_ROUNDS, lanes);
+        });
+        f.memory.state.lanes(lanes)[batchPos].state.set(S);
+      }
+    )
+    // Single-block fast path for opts === undefined and msg.length <= rate - 2 (166 B for KT128, 134 B for KT256).
+    .fn('digestShort', ['u32'], 'void', (f, len) => {
+      if (!f.flags.native64bit) return;
+      const { u32 } = f.types;
+      const T = f.getTypeGeneric<'u64', 'u64'>('u64', 1);
+      f.functions.initKeccak.call();
+      const buf8 = f.memory.buffer.as8();
+      buf8.range(len, u32.sub(u32.const(rate), len)).zero();
+      // S = M || right_encode(0) = M || 0x00, followed by SingleNode suffix 0x07 and pad10*1 MSB 0x80.
+      buf8[u32.add(len, u32.const(1))].mut.xor(u32.const(0x07));
+      buf8[rate - 1].mut.xor(u32.const(0x80));
+      let S: Val<any, 'u64'>[] = new Array(25).fill(T.const(_0n));
+      const buf64 = f.memory.buffer.reshape(maxLeaves * KT_CHUNK_LANES);
+      for (let i = 0; i < rateLanes; i++) S[i] = readMSG(f, buf64[i]);
+      [S] = keccakFn(f, 'u64', S, KT_ROUNDS, 1);
+      for (let i = 0; i < cvLanes; i++) buf64[i].set(S[i]);
+    })
+    .fn(
+      'reset',
+      ['u32', 'u32', 'u32', 'u32'],
+      'void',
+      (f, batchPos, batchLen, maxWrittenBytes, clearCvs) => {
+        const { u32 } = f.types;
+        f.memory.state.range(batchPos, batchLen).as8().zero();
+        f.memory.leaf.as8().zero();
+        f.ifElse(u32.ne(maxWrittenBytes, u32.const(0)), [], () => {
+          f.memory.buffer.as8().range(0, maxWrittenBytes).zero();
+        });
+        f.ifElse(u32.ne(clearCvs, u32.const(0)), [], () => {
+          f.memory.cvBuffer.range(0, clearCvs).as8().zero();
+        });
+      }
+    );
   return mod;
 }

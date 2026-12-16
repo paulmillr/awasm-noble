@@ -70,9 +70,6 @@ const KDF_BT = {
     // Shared noble-hashes coverage hardcodes noble's scrypt maxmem formula text.
     // awasm replaces that one case below with a formula-aware local assertion.
     if (name === 'Scrypt maxmem') return;
-    // KT128/KT256 are not implemented by these platforms.
-    if (name === 'PBKDF2-KT128/KT256 reuse workers across a tree-boundary salt')
-      return it.skip(name, fn);
     return it(name, fn);
   },
 };
@@ -101,6 +98,7 @@ for (const k in PLATFORMS) {
 for (const k in PLATFORMS) info(k, PLATFORMS[k], BT);
 for (const k in PLATFORMS) argon2(k, PLATFORMS[k], BT);
 await import('./blake3.test.ts');
+await import('./kt.test.ts');
 await import('./hash-async.test.ts');
 await import('./stream.test.ts');
 await import('./zero.test.ts');

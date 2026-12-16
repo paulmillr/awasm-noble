@@ -26,7 +26,7 @@ const targetTypeImports = () =>
   [
     `import type { OutputOpts, HashParallelOpts, HashStreamInput, HashStreamOpts, HashStream, HashDef, HashInstance } from '../../hashes-abstract.ts';`,
     `import type { Asyncify, KDFInput } from '../../utils.ts';`,
-    `import type { Blake2Opts, Blake3Opts } from '../../hashes.ts';`,
+    `import type { Blake2Opts, Blake3Opts, KangarooOpts, TurboshakeOpts } from '../../hashes.ts';`,
     `import type { Cipher, CipherDef, CipherFactory } from '../../ciphers-abstract.ts';`,
     `import type { KDF, ScryptOpts, ArgonOpts } from '../../_kdf.ts';`,
   ].join('\n');
@@ -34,7 +34,7 @@ const targetTypeExports = () =>
   [
     `export type { OutputOpts, HashParallelOpts, HashStreamInput, HashStreamOpts, HashStream, HashDef, HashInstance };`,
     `export type { Asyncify, KDFInput };`,
-    `export type { Blake2Opts, Blake3Opts };`,
+    `export type { Blake2Opts, Blake3Opts, KangarooOpts, TurboshakeOpts };`,
     `export type { Cipher, CipherDef, CipherFactory };`,
     `export type { KDF, ScryptOpts, ArgonOpts };`,
   ].join('\n');
@@ -42,6 +42,8 @@ const hashType = (name: string) => {
   const wrap = (opts: string) => `HashInstance<${opts}>`;
   if (name === 'blake2s' || name === 'blake2b') return wrap('Blake2Opts');
   if (name === 'blake3') return wrap('Blake3Opts');
+  if (name === 'turboshake128' || name === 'turboshake256') return wrap('TurboshakeOpts');
+  if (name === 'kt128' || name === 'kt256') return wrap('KangarooOpts');
   return wrap('undefined');
 };
 // Should be avail in worker
@@ -143,6 +145,8 @@ See [RFC 8452](https://www.rfc-editor.org/rfc/rfc8452).`,
   keccak_256: ' keccak-256 hash function. Different from SHA3-256.',
   keccak_384: ' keccak-384 hash function.',
   keccak_512: ' keccak-512 hash function.',
+  kt128: 'KangarooTwelve-128 (KT128) tree-hashing XOF from RFC 9861 based on 12-round Keccak.',
+  kt256: 'KangarooTwelve-256 (KT256) tree-hashing XOF from RFC 9861 based on 12-round Keccak.',
   md5: `MD5 (RFC 1321) legacy hash function. It was cryptographically broken.
 MD5 architecture is similar to SHA1, with some differences:
 - Reduced output length: 16 bytes (128 bit) instead of 20
@@ -177,6 +181,8 @@ See the paper on [truncated SHA512](https://eprint.iacr.org/2010/548.pdf).`,
   shake128_32: ' SHAKE128 XOF with 256-bit output (NIST version).',
   shake256: ' SHAKE256 XOF with 256-bit security.',
   shake256_64: ' SHAKE256 XOF with 512-bit output (NIST version).',
+  turboshake128: 'TurboSHAKE128 XOF from RFC 9861 based on 12-round Keccak.',
+  turboshake256: 'TurboSHAKE256 XOF from RFC 9861 based on 12-round Keccak.',
   xchacha20: `XChaCha eXtended-nonce ChaCha. With 24-byte nonce, it's safe to make it random (CSPRNG).
 See [IRTF draft](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha).`,
   xchacha20poly1305: `XChaCha20-Poly1305 extended-nonce chacha.
@@ -249,6 +255,26 @@ const DOC_TAGS_BY_NAME: Record<string, string[]> = {
   blake3: [
     '@param msg - message to hash.',
     '@param opts - optional {@link OutputOpts} and {@link Blake3Opts} hash configuration.',
+    '@returns Hash output bytes.',
+  ],
+  turboshake128: [
+    '@param msg - message to hash.',
+    '@param opts - optional {@link OutputOpts} and {@link TurboshakeOpts} hash configuration.',
+    '@returns Hash output bytes.',
+  ],
+  turboshake256: [
+    '@param msg - message to hash.',
+    '@param opts - optional {@link OutputOpts} and {@link TurboshakeOpts} hash configuration.',
+    '@returns Hash output bytes.',
+  ],
+  kt128: [
+    '@param msg - message to hash.',
+    '@param opts - optional {@link OutputOpts} and {@link KangarooOpts} hash configuration.',
+    '@returns Hash output bytes.',
+  ],
+  kt256: [
+    '@param msg - message to hash.',
+    '@param opts - optional {@link OutputOpts} and {@link KangarooOpts} hash configuration.',
     '@returns Hash output bytes.',
   ],
 };
