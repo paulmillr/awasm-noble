@@ -1,7 +1,7 @@
 {
   "name": "@awasm/noble",
   "version": "0.2.0",
-  "description": "Auditable WASM implementation of cryptographic hashes & ciphers",
+  "description": "Auditable WASM implementation of cryptographic hashes, ciphers, and post-quantum schemes",
   "files": [
     "src",
     "!src/targets/runtime",
@@ -36,6 +36,11 @@
     ".": "./index.js",
     "./wasm.js": "./wasm.js",
     "./wasm_threads.js": "./wasm_threads.js",
+    "./ml-kem.js": "./ml-kem.js",
+    "./ml-dsa.js": "./ml-dsa.js",
+    "./slh-dsa.js": "./slh-dsa.js",
+    "./slh-dsa-threads.js": "./slh-dsa-threads.js",
+    "./falcon.js": "./falcon.js",
     "./kdf.js": "./kdf.js",
     "./hmac.js": "./hmac.js",
     "./hkdf.js": "./hkdf.js",

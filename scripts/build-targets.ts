@@ -13,7 +13,12 @@ import * as path from 'node:path';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { Definitions as CipherDefinitions } from '../src/ciphers.ts';
 import { GenericDefinitions, Definitions as HashDefinitions } from '../src/hashes.ts';
+import { genFalconModule } from '../src/modules/falcon.ts';
 import { GENERATORS, MODULES } from '../src/modules/index.ts';
+import { genMlDsa } from '../src/modules/ml-dsa.ts';
+import { genMlKem } from '../src/modules/ml-kem.ts';
+import { genSlhSha2 } from '../src/modules/slh-sha2.ts';
+import { genSlhShake } from '../src/modules/slh-shake.ts';
 
 type BuildJob = { name: string; cOpts: any; versions: string[] };
 const DEF_COMPILER_OPTS = {
@@ -46,12 +51,28 @@ const hashType = (name: string) => {
   if (name === 'kt128' || name === 'kt256') return wrap('KangarooOpts');
   return wrap('undefined');
 };
+const PQ_MODULES: Record<string, { gen: () => Module; versions: string[]; compilerOpts: any }> = {
+  ml_kem: { gen: genMlKem, versions: ['wasm'], compilerOpts: {} },
+  ml_dsa: { gen: genMlDsa, versions: ['wasm'], compilerOpts: {} },
+  slh_sha2: {
+    gen: genSlhSha2,
+    versions: ['wasm', 'wasm_threads'],
+    compilerOpts: { useSIMD: true, threadPool: true },
+  },
+  slh_shake: {
+    gen: genSlhShake,
+    versions: ['wasm', 'wasm_threads'],
+    compilerOpts: { useSIMD: true, threadPool: true },
+  },
+  falcon: { gen: genFalconModule, versions: ['wasm'], compilerOpts: {} },
+};
 // Should be avail in worker
 const MODULES_REGISTRY: Record<string, Module> = {
   typeMod: genRuntimeTypeMod(),
 };
 for (const [k, v] of Object.entries(MODULES))
   MODULES_REGISTRY[k] = GENERATORS[v.fn](v.type, v.opts);
+for (const [k, v] of Object.entries(PQ_MODULES)) MODULES_REGISTRY[k] = v.gen();
 
 // Worker
 if (!isMainThread) {
@@ -397,6 +418,11 @@ async function main() {
     if (only.length && !only.includes(k)) continue;
     const v = MODULES[k];
     toBuild.push({ name: k, cOpts: v.compilerOpts, versions: ['wasm', 'wasm_threads'] });
+  }
+  for (const k in PQ_MODULES) {
+    if (only.length && !only.includes(k)) continue;
+    const v = PQ_MODULES[k];
+    toBuild.push({ name: k, cOpts: v.compilerOpts, versions: v.versions });
   }
   const BMODULES = Object.fromEntries(await parallelMap(toBuild));
   if (only.length) {

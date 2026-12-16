@@ -57,19 +57,64 @@ Main issue, how the to import modules?
   }
 }
 
+const PQ_READONLY_SEGS = new Set([
+  'rc',
+  'constants',
+  'zetas',
+  'zetasQinv',
+  'zLen4',
+  'zLen4Qinv',
+  'zLen2',
+  'zLen2Qinv',
+  'zLen1',
+  'zLen1Qinv',
+  'izLen1',
+  'izLen1Qinv',
+  'izLen2',
+  'izLen2Qinv',
+  'izLen4',
+  'izLen4Qinv',
+  'gammas',
+  'gammasQinv',
+  'kInit',
+  'k256',
+  'k512',
+  'rcInit',
+  'gauss1024',
+  'ntruInvN0',
+  'ntruInvN1',
+  'roots',
+  'zetasQ',
+  'zetasCheck',
+  'ntruZ0',
+  'ntruIz0',
+  'ntruZ1',
+  'ntruIz1',
+]);
+
 export function watchMemory() {
   init();
   const ac = new AbortController();
   const ready = (async () => {
-    const mem = {};
-    for (const mod in MODULES) {
-      const vers = process.env.NO_THREADS ? ['wasm'] : ['wasm', 'wasm_threads'];
+    const mem: Record<string, { memory: Uint8Array; ranges: [number, number][] }> = {};
+    const mods: [string, string[]][] = Object.keys(MODULES).map((m) => [
+      m,
+      process.env.NO_THREADS ? ['wasm'] : ['wasm', 'wasm_threads'],
+    ]);
+    mods.push(
+      ['ml_kem', ['wasm']],
+      ['ml_dsa', ['wasm']],
+      ['falcon', ['wasm']],
+      ['slh_sha2', process.env.NO_THREADS ? ['wasm'] : ['wasm', 'wasm_threads']],
+      ['slh_shake', process.env.NO_THREADS ? ['wasm'] : ['wasm', 'wasm_threads']]
+    );
+    for (const [mod, vers] of mods) {
       for (const ver of vers) {
         const curMod = (await import(`../src/targets/${ver}/${mod}.js`)).default();
         const skip: [number, number][] = [];
         for (const k in curMod.segments) {
-          // `constants` are public non-secret tables; they are expected to be non-zero.
-          if (k === 'rc' || k === 'constants' || k.startsWith('_worker')) {
+          // Public non-secret constant tables and worker pool state are expected to be non-zero.
+          if (PQ_READONLY_SEGS.has(k) || k.startsWith('_worker')) {
             const s = curMod.segments[k];
             if (Array.isArray(s)) continue;
             skip.push([s.byteOffset, s.byteOffset + s.byteLength]);

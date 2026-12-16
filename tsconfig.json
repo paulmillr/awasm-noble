@@ -15,6 +15,12 @@
     "node_modules",
     "tmp",
     "build",
+    "src/modules/pq-keccak.ts",
+    "src/modules/ml-kem.ts",
+    "src/modules/ml-dsa.ts",
+    "src/modules/slh-sha2.ts",
+    "src/modules/slh-shake.ts",
+    "src/modules/falcon.ts",
     "*.js",
     "*.js.map",
     "*.d.ts"
