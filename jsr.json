@@ -1,6 +1,6 @@
 {
   "name": "@awasm/noble",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "exports": {
     ".": "./src/index.ts",
     "./wasm.js": "./src/wasm.ts",
