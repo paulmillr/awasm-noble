@@ -43,6 +43,22 @@ How call works:
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Compiled worker-pool module factory for threaded backends. */
+export type WorkerPoolModule = (
+  imports?: any,
+  pool?: any
+) => {
+  readonly memory: Uint8Array;
+  readonly segments: Record<string, Uint8Array | ReadonlyArray<Uint8Array>>;
+  _worker_notify(v0: number, v1: number): number;
+  _worker_online(): number;
+  initWorker(v0: number): void;
+  mainInstalled(v0: number): void;
+  mainReset(): void;
+  stopWorker(v0: number): void;
+  workerInstalled(v0: number, v1: number): number;
+};
+
 /**
  * Shared worker-pool controller for threaded backends.
  * @param mod - compiled worker-pool module factory.
@@ -52,7 +68,7 @@ export class WorkerPool {
   private mod: any;
   private registry: Record<number, { code: any; memory: any }>;
   private pos: number;
-  constructor(mod: typeof modWasm) {
+  constructor(mod: WorkerPoolModule) {
     //  this.limit = 31; // 32 bitmask + main
     // <16 reserved for internal commands:
     // 0: wait
@@ -61,7 +77,7 @@ export class WorkerPool {
     this.registry = {};
     this.setModule(mod);
   }
-  private setModule(mod: typeof modWasm): void {
+  private setModule(mod: WorkerPoolModule): void {
     this.mod = mod(
       {
         env: {
