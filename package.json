@@ -12,7 +12,7 @@
     "*.d.ts.map"
   ],
   "devDependencies": {
-    "@awasm/compiler": "0.2.0",
+    "@awasm/compiler": "0.2.1",
     "@noble/ciphers": "2.5.0",
     "@noble/hashes": "2.5.0",
     "@paulmillr/jsbt": "0.7.3",
